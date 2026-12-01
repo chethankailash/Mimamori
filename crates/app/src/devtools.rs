@@ -94,7 +94,16 @@ pub fn maybe_screenshot(ui: &Rc<Ui>) {
         );
         for (i, view) in views.iter().enumerate() {
             let view = view.as_str();
-            ui.stack.set_visible_child_name(view);
+            // `theme:<id>` switches the color theme; `picker` opens the theme picker.
+            if let Some(id) = view.strip_prefix("theme:") {
+                crate::theme::apply(id);
+                continue;
+            }
+            if view == "picker" {
+                let _ = WidgetExt::activate_action(&ui.window, "win.select-theme", None);
+            } else {
+                ui.stack.set_visible_child_name(view);
+            }
             glib::timeout_future(Duration::from_millis(1500)).await;
             let path = format!("{prefix}-{i}-{view}.png");
             match save(&ui.window, &path) {

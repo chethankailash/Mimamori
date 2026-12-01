@@ -24,6 +24,11 @@
       <summary>Per-core CPU scale</summary>
       <description>If true, process CPU usage ranges from 0 to N×100% where N is the number of logical CPUs. If false, it ranges from 0 to 100% of the whole machine (SRS MD-02).</description>
     </key>
+    <key name="color-theme" type="s">
+      <default>'system'</default>
+      <summary>Color theme</summary>
+      <description>ID of the color theme, or 'system' to follow the desktop's light or dark style.</description>
+    </key>
     <key name="details-show-all-users" type="b">
       <default>true</default>
       <summary>Show processes from all users</summary>

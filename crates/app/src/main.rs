@@ -16,6 +16,8 @@ mod properties;
 mod settings;
 mod startup;
 mod tasks;
+mod theme;
+mod theme_picker;
 mod window;
 
 use adw::prelude::*;
@@ -63,6 +65,7 @@ fn startup(app: &adw::Application) {
         ("win.force-quit", &["<Shift>Delete"]),
         ("win.properties", &["<Alt>Return"]),
         ("win.shortcuts", &["<Ctrl>question"]),
+        ("win.select-theme", &["<Ctrl>t"]),
         ("win.view::apps", &["<Ctrl>1"]),
         ("win.view::performance", &["<Ctrl>2"]),
         ("win.view::diagnosis", &["<Ctrl>3"]),

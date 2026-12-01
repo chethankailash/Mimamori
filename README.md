@@ -22,6 +22,9 @@ Mimamori is a native task manager for the Linux desktop (GTK 4 + libadwaita, wri
 pidfds, so a recycled PID is never hit. Processes that belong to other users are handled through polkit, and
 the session's own critical processes are protected. Sampling pauses while the window is hidden.
 
+**Color themes**: press `Ctrl+T` to pick from System, Dark Modern, Light Modern, Monokai, Dracula, Nord,
+One Dark, Solarized Dark/Light and GitHub Light. The arrow keys preview each one live.
+
 Keyboard: `Delete` ends the selected task, `Shift+Delete` force quits it, `Ctrl+F` searches, `Ctrl+1`–`Ctrl+5`
 switch views, and `Ctrl+?` lists every shortcut.
 

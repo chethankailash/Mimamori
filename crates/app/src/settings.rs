@@ -60,6 +60,19 @@ impl Settings {
         }
     }
 
+    pub fn color_theme(&self) -> String {
+        self.0.as_ref().map_or_else(
+            || crate::theme::SYSTEM.to_owned(),
+            |s| s.string("color-theme").to_string(),
+        )
+    }
+
+    pub fn set_color_theme(&self, id: &str) {
+        if let Some(s) = &self.0 {
+            let _ = s.set_string("color-theme", id);
+        }
+    }
+
     pub fn window_size(&self) -> (i32, i32, bool) {
         self.0.as_ref().map_or((960, 640, false), |s| {
             (

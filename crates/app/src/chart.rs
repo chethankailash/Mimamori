@@ -23,8 +23,6 @@ pub struct Chart {
     data: Rc<RefCell<Data>>,
 }
 
-const COLORS: [(f64, f64, f64); 2] = [(0.208, 0.518, 0.894), (0.902, 0.38, 0.0)];
-
 impl Chart {
     pub fn new(series: usize, max: Option<f64>) -> Self {
         let data = Rc::new(RefCell::new(Data {
@@ -37,6 +35,7 @@ impl Chart {
             .hexpand(true)
             .build();
         widget.set_accessible_role(gtk::AccessibleRole::Img);
+        crate::theme::register_redraw(&widget);
         let d = data.clone();
         widget.set_draw_func(move |area, cr, w, h| {
             let d = d.borrow();
@@ -74,7 +73,8 @@ impl Chart {
                 if s.len() < 2 {
                     continue;
                 }
-                let (cr_, cg, cb) = COLORS[si % COLORS.len()];
+                let colors = crate::theme::chart_colors();
+                let (cr_, cg, cb) = colors[si % colors.len()];
                 #[allow(clippy::cast_precision_loss)]
                 let x0 = w - (s.len() - 1) as f64 * step;
                 let y_of = |v: f64| h - (v / max).clamp(0.0, 1.0) * (h - 2.0) - 1.0;

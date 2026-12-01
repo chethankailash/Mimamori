@@ -25,6 +25,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   pause, per-core CPU scale, "all users" toggle, keyboard shortcuts, an About dialog, and a collector
   watchdog with automatic restart. Sampling pauses while the window is hidden or the screen is locked.
 - Development hooks `MIMAMORI_SCREENSHOT` and `MIMAMORI_DEMO_END` for UI review.
+- **Color themes** (`Ctrl+T` or menu → Color Theme…): System, Dark Modern, Light Modern, Monokai, Dracula,
+  Nord, One Dark, Solarized Dark, Solarized Light and GitHub Light. The arrow keys preview a theme live,
+  Enter keeps it and Escape reverts. Charts use the theme's colors. Themes override libadwaita's named
+  colors (CSS variables on libadwaita 1.6+, `@define-color` before that). A test checks that every theme
+  meets WCAG AA text contrast.
 
 ### Performance
 - The collector skips kernel threads using a PID cache. Processes that used no CPU since the last tick

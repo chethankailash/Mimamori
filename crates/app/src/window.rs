@@ -246,6 +246,7 @@ fn menu() -> gio::Menu {
         Some("win.all-users"),
     );
     let about = gio::Menu::new();
+    about.append(Some(&gettext("Color _Theme…")), Some("win.select-theme"));
     about.append(Some(&gettext("_Keyboard Shortcuts")), Some("win.shortcuts"));
     about.append(Some(&gettext("_About Mimamori")), Some("app.about"));
 
@@ -285,6 +286,7 @@ const SHORTCUTS_UI: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
         <child>
           <object class="GtkShortcutsGroup">
             <property name="title" translatable="yes">General</property>
+            <child><object class="GtkShortcutsShortcut"><property name="title" translatable="yes">Color theme</property><property name="accelerator">&lt;Ctrl&gt;t</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title" translatable="yes">Keyboard shortcuts</property><property name="accelerator">&lt;Ctrl&gt;question</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title" translatable="yes">Close window</property><property name="accelerator">&lt;Ctrl&gt;w</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title" translatable="yes">Quit</property><property name="accelerator">&lt;Ctrl&gt;q</property></object></child>
@@ -351,6 +353,16 @@ fn add_actions(ui: &Rc<Ui>) {
             if let Some(r) = ui.selected_row() {
                 tasks::properties(ui, &r);
             }
+        }))
+        .build();
+    let select_theme = gio::ActionEntry::builder("select-theme")
+        .activate(with_ui(|ui| {
+            let weak = Rc::downgrade(ui);
+            crate::theme_picker::show(&ui.window, &ui.settings.color_theme(), move |id| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.settings.set_color_theme(id);
+                }
+            });
         }))
         .build();
     let shortcuts = gio::ActionEntry::builder("shortcuts")
@@ -428,7 +440,18 @@ fn add_actions(ui: &Rc<Ui>) {
         .build();
 
     win.add_action_entries([
-        view, search, end, force, suspend, props, shortcuts, pause, per_core, all_users, interval,
+        view,
+        search,
+        end,
+        force,
+        suspend,
+        props,
+        select_theme,
+        shortcuts,
+        pause,
+        per_core,
+        all_users,
+        interval,
     ]);
 }
 
@@ -471,6 +494,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         .height_request(294)
         .build();
 
+    crate::theme::apply(&settings.color_theme());
     let store = Store::new();
     store.per_core.set(settings.per_core());
 
