@@ -16,7 +16,7 @@ Mimamori is a native task manager for the Linux desktop (GTK 4 + libadwaita, wri
 ## Building from source
 
 ### Requirements
-- Rust (stable, ≥ 1.85), via [rustup](https://rustup.rs)
+- Rust (stable, ≥ 1.92), via [rustup](https://rustup.rs)
 - GTK ≥ 4.14 and libadwaita ≥ 1.5 development files
 
 On Ubuntu/Debian:

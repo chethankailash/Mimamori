@@ -61,7 +61,10 @@ fn once(fs: &ProcFs) -> Result<(), Box<dyn std::error::Error>> {
     println!("Swap     {:.1} GiB used", m.swap_used_bytes() as f64 / GIB);
 
     for res in ["cpu", "memory", "io"] {
-        match fs.read(&format!("pressure/{res}")).map(|t| parse::pressure(&t)) {
+        match fs
+            .read(&format!("pressure/{res}"))
+            .map(|t| parse::pressure(&t))
+        {
             Ok(Ok(p)) => println!(
                 "Pressure {res:<6} some {:5.2}%  full {}",
                 p.some.avg10,
@@ -89,14 +92,14 @@ fn once(fs: &ProcFs) -> Result<(), Box<dyn std::error::Error>> {
             kernel += 1;
             continue;
         }
-        if fs.read_into(&format!("{pid}/cgroup"), &mut buf).is_ok() {
-            if let Some(id) = parse::cgroup_v2_path(&buf).and_then(parse::app_identity) {
-                let name = match id {
-                    AppIdentity::Desktop { app_id, .. } => app_id,
-                    AppIdentity::Snap { snap } => format!("snap:{snap}"),
-                };
-                *apps.entry(name).or_default() += 1;
-            }
+        if fs.read_into(&format!("{pid}/cgroup"), &mut buf).is_ok()
+            && let Some(id) = parse::cgroup_v2_path(&buf).and_then(parse::app_identity)
+        {
+            let name = match id {
+                AppIdentity::Desktop { app_id, .. } => app_id,
+                AppIdentity::Snap { snap } => format!("snap:{snap}"),
+            };
+            *apps.entry(name).or_default() += 1;
         }
     }
     println!("Processes {count} ({kernel} kernel threads)");

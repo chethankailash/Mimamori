@@ -5,14 +5,13 @@ members = ["crates/core", "crates/collector", "crates/helper", "crates/app"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.92"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/chethankailash/Mimamori"
 authors = ["Mimamori contributors"]
 
 [workspace.dependencies]
 mimamori-core = { path = "crates/core" }
-mimamori-collector = { path = "crates/collector" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -23,6 +22,7 @@ all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
+missing_errors_doc = "allow"
 cast_precision_loss = "allow"
 
 [profile.release]

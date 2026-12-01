@@ -55,7 +55,10 @@ fn pid_listing_and_process_fixtures() {
     let web = parse::pid_stat(&fs.read("1234/stat").unwrap()).unwrap();
     assert_eq!(web.comm, "Web Content");
     assert_eq!(web.state, ProcessState::Sleeping);
-    assert_eq!((web.ppid, web.num_threads, web.start_time), (1200, 28, 5_512_345));
+    assert_eq!(
+        (web.ppid, web.num_threads, web.start_time),
+        (1200, 28, 5_512_345)
+    );
     let cg = fs.read("1234/cgroup").unwrap();
     assert_eq!(
         parse::app_identity(parse::cgroup_v2_path(&cg).unwrap()),

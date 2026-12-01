@@ -14,3 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Empty libadwaita main window.
 - Desktop entry, AppStream metainfo, GSettings schema, polkit policy and placeholder icons.
 - Flatpak development manifest, .deb packaging metadata, and CI.
+
+### Changed
+- GTK bindings updated to gtk4 0.11 and libadwaita 0.9. The minimum supported Rust version is now 1.92.
+
+### Fixed
+- The collector no longer panics on a cgroup name with a multi-byte character right after `\x`.

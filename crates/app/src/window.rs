@@ -1,6 +1,5 @@
 //! Main window. Placeholder content until milestone M2.
 
-use adw::prelude::*;
 use gettextrs::gettext;
 
 use crate::config;

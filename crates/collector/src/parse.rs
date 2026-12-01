@@ -70,7 +70,11 @@ pub fn proc_stat(text: &str) -> Result<ProcStat, ParseError> {
             _ => {}
         }
     }
-    if saw_total { Ok(out) } else { Err(err("/proc/stat")) }
+    if saw_total {
+        Ok(out)
+    } else {
+        Err(err("/proc/stat"))
+    }
 }
 
 /// Parses `/proc/meminfo`.
@@ -102,7 +106,11 @@ pub fn meminfo(text: &str) -> Result<MemInfo, ParseError> {
             _ => {}
         }
     }
-    if total && avail { Ok(m) } else { Err(err("/proc/meminfo")) }
+    if total && avail {
+        Ok(m)
+    } else {
+        Err(err("/proc/meminfo"))
+    }
 }
 
 fn pressure_line(rest: &str) -> Result<PressureLine, ParseError> {
@@ -213,17 +221,29 @@ pub fn cgroup_v2_path(text: &str) -> Option<&str> {
 }
 
 /// Undoes systemd unit-name escaping (`\x2d` → `-`).
+fn hex_val(c: u8) -> Option<u8> {
+    char::from(c)
+        .to_digit(16)
+        .and_then(|d| u8::try_from(d).ok())
+}
+
 fn systemd_unescape(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 3 < bytes.len() && bytes[i + 1] == b'x' {
-            if let Ok(b) = u8::from_str_radix(&s[i + 2..i + 4], 16) {
-                out.push(b);
-                i += 4;
-                continue;
-            }
+        // Work on bytes, not `&str` slices: input comes from process data and may put a
+        // multi-byte character right after `\x`, which would panic on a str slice.
+        if bytes[i] == b'\\'
+            && bytes.get(i + 1) == Some(&b'x')
+            && let (Some(hi), Some(lo)) = (
+                bytes.get(i + 2).and_then(|&c| hex_val(c)),
+                bytes.get(i + 3).and_then(|&c| hex_val(c)),
+            )
+        {
+            out.push(hi << 4 | lo);
+            i += 4;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -287,7 +307,10 @@ mod tests {
         assert_eq!(p.comm, "a) b (c)");
         assert_eq!(p.state, ProcessState::Running);
         assert_eq!((p.ppid, p.utime, p.stime), (1, 150, 50));
-        assert_eq!((p.num_threads, p.start_time, p.rss_pages), (3, 987_654, 256));
+        assert_eq!(
+            (p.num_threads, p.start_time, p.rss_pages),
+            (3, 987_654, 256)
+        );
     }
 
     #[test]
@@ -320,6 +343,16 @@ mod tests {
                 launcher: Some("gnome".into())
             })
         );
+    }
+
+    #[test]
+    fn unescape_is_panic_free_on_odd_input() {
+        assert_eq!(systemd_unescape("a\\x2db"), "a-b");
+        assert_eq!(systemd_unescape("a\\x2"), "a\\x2");
+        assert_eq!(systemd_unescape("a\\xzz"), "a\\xzz");
+        // A multi-byte char right after `\x` used to panic on a str slice.
+        assert_eq!(systemd_unescape("a\\xé1"), "a\\xé1");
+        assert_eq!(systemd_unescape("\\x"), "\\x");
     }
 
     #[test]
