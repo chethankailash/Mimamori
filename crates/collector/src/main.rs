@@ -1,28 +1,22 @@
 //! `mimamori-collector` binary.
 //!
 //! * `--once`: print one human-readable sample (a developer smoke test).
-//! * `--stdio`: IPC mode used by the UI (milestone M1; not implemented yet).
+//! * `--stdio`: IPC mode used by the UI (`server.rs`).
 
-use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::thread;
 use std::time::Duration;
 
-use mimamori_collector::parse::{self, AppIdentity};
-use mimamori_collector::source::ProcFs;
-use mimamori_core::metrics::system_cpu_percent;
+use mimamori_collector::sampler::Sampler;
 use mimamori_core::protocol::PROTOCOL_VERSION;
 
 fn main() -> ExitCode {
     let arg = std::env::args().nth(1);
     match arg.as_deref() {
-        Some("--once") => match once(&ProcFs::live()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("mimamori-collector: {e}");
-                ExitCode::FAILURE
-            }
-        },
+        Some("--once") => {
+            once();
+            ExitCode::SUCCESS
+        }
         Some("--version") => {
             println!(
                 "mimamori-collector {} (protocol {PROTOCOL_VERSION})",
@@ -30,10 +24,13 @@ fn main() -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Some("--stdio") => {
-            eprintln!("mimamori-collector: --stdio IPC mode is not implemented yet (milestone M1)");
-            ExitCode::from(2)
-        }
+        Some("--stdio") => match mimamori_collector::server::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("mimamori-collector: {e}");
+                ExitCode::FAILURE
+            }
+        },
         _ => {
             eprintln!("usage: mimamori-collector --once | --stdio | --version");
             ExitCode::from(2)
@@ -42,70 +39,63 @@ fn main() -> ExitCode {
 }
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+const MIB: f64 = 1024.0 * 1024.0;
 
-fn once(fs: &ProcFs) -> Result<(), Box<dyn std::error::Error>> {
-    let a = parse::proc_stat(&fs.read("stat")?)?;
+fn once() {
+    let mut sampler = Sampler::new(vec![std::process::id()]);
+    sampler.sample(500);
     thread::sleep(Duration::from_millis(500));
-    let b = parse::proc_stat(&fs.read("stat")?)?;
-    match system_cpu_percent(&a.total, &b.total) {
-        Some(cpu) => println!("CPU      {cpu:5.1}%  ({} logical CPUs)", b.per_cpu.len()),
-        None => println!("CPU      —"),
+    let s = sampler.sample(500);
+    let sys = &s.system;
+    let cpus = f32::from(u16::try_from(sys.logical_cpus).unwrap_or(1));
+    match sys.cpu_percent {
+        Some(c) => println!("CPU       {c:5.1}%  ({} logical CPUs)", sys.logical_cpus),
+        None => println!("CPU       —"),
     }
-
-    let m = parse::meminfo(&fs.read("meminfo")?)?;
     println!(
-        "Memory   {:.1} / {:.1} GiB in use",
-        m.used_bytes() as f64 / GIB,
-        (m.mem_total_kib * 1024) as f64 / GIB
+        "Memory    {:.1} / {:.1} GiB in use",
+        sys.mem_used as f64 / GIB,
+        sys.mem_total as f64 / GIB
     );
-    println!("Swap     {:.1} GiB used", m.swap_used_bytes() as f64 / GIB);
-
-    for res in ["cpu", "memory", "io"] {
-        match fs
-            .read(&format!("pressure/{res}"))
-            .map(|t| parse::pressure(&t))
-        {
-            Ok(Ok(p)) => println!(
-                "Pressure {res:<6} some {:5.2}%  full {}",
-                p.some.avg10,
-                p.full
-                    .map_or_else(|| "—".to_owned(), |f| format!("{:5.2}%", f.avg10))
+    println!("Swap      {:.1} GiB used", sys.swap_used as f64 / GIB);
+    for (name, p) in [
+        ("cpu", sys.pressure_cpu),
+        ("memory", sys.pressure_memory),
+        ("io", sys.pressure_io),
+    ] {
+        match p {
+            Some(p) => println!(
+                "Pressure  {name:<6} some {:5.2}%  full {}",
+                p.some_avg10,
+                p.full_avg10
+                    .map_or_else(|| "—".to_owned(), |f| format!("{f:5.2}%"))
             ),
-            _ => println!("Pressure {res:<6} — (PSI unavailable)"),
+            None => println!("Pressure  {name:<6} — (PSI unavailable)"),
         }
     }
-
-    // Processes vanish between listing and reading; skip those silently (NFR-010).
-    let mut buf = String::new();
-    let mut count = 0usize;
-    let mut kernel = 0usize;
-    let mut apps: BTreeMap<String, usize> = BTreeMap::new();
-    for pid in fs.pids()? {
-        if fs.read_into(&format!("{pid}/stat"), &mut buf).is_err() {
-            continue;
-        }
-        let Ok(st) = parse::pid_stat(&buf) else {
-            continue;
-        };
-        count += 1;
-        if st.is_kernel_thread() {
-            kernel += 1;
-            continue;
-        }
-        if fs.read_into(&format!("{pid}/cgroup"), &mut buf).is_ok()
-            && let Some(id) = parse::cgroup_v2_path(&buf).and_then(parse::app_identity)
-        {
-            let name = match id {
-                AppIdentity::Desktop { app_id, .. } => app_id,
-                AppIdentity::Snap { snap } => format!("snap:{snap}"),
-            };
-            *apps.entry(name).or_default() += 1;
-        }
-    }
-    println!("Processes {count} ({kernel} kernel threads)");
+    println!(
+        "Processes {} (+{} kernel threads)",
+        sys.process_count, sys.kernel_threads
+    );
+    let mut apps: Vec<_> = s.apps.iter().collect();
+    apps.sort_by(|a, b| b.displayable.cmp(&a.displayable).then(a.name.cmp(&b.name)));
     println!("Apps ({}):", apps.len());
-    for (app, n) in &apps {
-        println!("  {app:<50} {n:>4} process(es)");
+    for a in apps {
+        println!(
+            "  {:<12} {:<36} {:>3} proc  CPU {:5.1}%  Mem {:7.1} MiB  {:?}",
+            if a.displayable { "app" } else { "background" },
+            a.name,
+            a.members.len(),
+            a.cpu_core_percent / cpus,
+            a.mem_bytes as f64 / MIB,
+            a.status
+        );
     }
-    Ok(())
+    if s.findings.is_empty() {
+        println!("Diagnosis: no slowdown detected");
+    } else {
+        for f in &s.findings {
+            println!("Diagnosis: {:?} ({:?})", f.kind, f.severity);
+        }
+    }
 }

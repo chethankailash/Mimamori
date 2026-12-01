@@ -29,6 +29,8 @@ pub struct ProcStat {
     pub per_cpu: Vec<CpuTimes>,
     pub procs_running: Option<u64>,
     pub procs_blocked: Option<u64>,
+    /// Boot time, Unix seconds.
+    pub btime: Option<u64>,
 }
 
 fn parse_cpu_fields(rest: &str) -> Result<CpuTimes, ParseError> {
@@ -67,6 +69,7 @@ pub fn proc_stat(text: &str) -> Result<ProcStat, ParseError> {
             k if k.starts_with("cpu") => out.per_cpu.push(parse_cpu_fields(rest)?),
             "procs_running" => out.procs_running = rest.trim().parse().ok(),
             "procs_blocked" => out.procs_blocked = rest.trim().parse().ok(),
+            "btime" => out.btime = rest.trim().parse().ok(),
             _ => {}
         }
     }
@@ -152,8 +155,10 @@ pub struct PidStat {
     pub comm: String,
     pub state: ProcessState,
     pub ppid: u32,
+    pub session: u32,
     pub utime: u64,
     pub stime: u64,
+    pub nice: i32,
     pub num_threads: u64,
     /// Clock ticks since boot. Together with `pid` this forms a `ProcessKey`.
     pub start_time: u64,
@@ -194,8 +199,17 @@ pub fn pid_stat(text: &str) -> Result<PidStat, ParseError> {
         comm,
         state: ProcessState::from_code(state_char),
         ppid: u32::try_from(get(1, "pid stat ppid")?).map_err(|_| err("pid stat ppid"))?,
+        session: f
+            .get(3)
+            .and_then(|v| v.parse::<i64>().ok())
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(0),
         utime: get(11, "pid stat utime")?,
         stime: get(12, "pid stat stime")?,
+        nice: f
+            .get(16)
+            .and_then(|v| v.parse().ok())
+            .ok_or(err("pid stat nice"))?,
         num_threads: get(17, "pid stat num_threads")?,
         start_time: get(19, "pid stat starttime")?,
         rss_pages: get(21, "pid stat rss")?,
@@ -260,13 +274,32 @@ fn systemd_unescape(s: &str) -> String {
 /// Dashes inside `<ApplicationID>` are escaped as `\x2d`, so any unescaped dash that is left
 /// separates the launcher from the ID.
 pub fn app_identity(cgroup_path: &str) -> Option<AppIdentity> {
+    app_unit(cgroup_path).map(|(_, id)| id)
+}
+
+/// Like [`app_identity`], but also returns the cgroup path of the app's unit (the prefix of
+/// `cgroup_path` up to and including the app component), for reading cgroup memory.
+pub fn app_unit(cgroup_path: &str) -> Option<(&str, AppIdentity)> {
     // The innermost app unit wins (apps can be nested under other units).
     for comp in cgroup_path.rsplit('/') {
+        // `comp` is a subslice of `cgroup_path`, so its end offset is well defined.
+        let end = comp.as_ptr() as usize - cgroup_path.as_ptr() as usize + comp.len();
+        let unit_path = &cgroup_path[..end];
+        // Snap *apps* run in `snap.<name>.<app>-<uuid>.scope`; `snap.*.service` units are
+        // daemons (for example `snap.docker.dockerd.service`) and stay background processes.
         if let Some(rest) = comp.strip_prefix("snap.") {
+            #[allow(clippy::case_sensitive_file_extension_comparisons)]
+            // unit suffixes are case-sensitive
+            if !comp.ends_with(".scope") {
+                continue;
+            }
             let snap = rest.split('.').next().filter(|s| !s.is_empty())?;
-            return Some(AppIdentity::Snap {
-                snap: snap.to_owned(),
-            });
+            return Some((
+                unit_path,
+                AppIdentity::Snap {
+                    snap: snap.to_owned(),
+                },
+            ));
         }
         let Some(rest) = comp.strip_prefix("app-") else {
             continue;
@@ -286,12 +319,127 @@ pub fn app_identity(cgroup_path: &str) -> Option<AppIdentity> {
         if raw_id.is_empty() {
             return None;
         }
-        return Some(AppIdentity::Desktop {
-            app_id: systemd_unescape(raw_id),
-            launcher,
-        });
+        return Some((
+            unit_path,
+            AppIdentity::Desktop {
+                app_id: systemd_unescape(raw_id),
+                launcher,
+            },
+        ));
     }
     None
+}
+
+/// `/proc/[pid]/statm`: `(resident_pages, shared_pages)`.
+pub fn statm(text: &str) -> Result<(u64, u64), ParseError> {
+    let mut it = text.split_ascii_whitespace().skip(1).map(str::parse::<u64>);
+    let resident = it.next().and_then(Result::ok).ok_or(err("statm"))?;
+    let shared = it.next().and_then(Result::ok).ok_or(err("statm"))?;
+    Ok((resident, shared))
+}
+
+/// Real UID from `/proc/[pid]/status`.
+pub fn status_uid(text: &str) -> Option<u32> {
+    text.lines()
+        .find_map(|l| l.strip_prefix("Uid:"))
+        .and_then(|rest| rest.split_ascii_whitespace().next())
+        .and_then(|v| v.parse().ok())
+}
+
+/// `/proc/[pid]/io`: `(read_bytes, write_bytes)` (storage I/O, not page-cache hits).
+pub fn pid_io(text: &str) -> Result<(u64, u64), ParseError> {
+    let mut read = None;
+    let mut write = None;
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("read_bytes:") {
+            read = v.trim().parse().ok();
+        } else if let Some(v) = line.strip_prefix("write_bytes:") {
+            write = v.trim().parse().ok();
+        }
+    }
+    Ok((
+        read.ok_or(err("io read_bytes"))?,
+        write.ok_or(err("io write_bytes"))?,
+    ))
+}
+
+/// Sum of `(sectors_read, sectors_written)` in `/proc/diskstats` over devices accepted by
+/// `is_disk`. Sectors are always 512 bytes in this file.
+pub fn diskstats(text: &str, is_disk: impl Fn(&str) -> bool) -> (u64, u64) {
+    let mut read = 0u64;
+    let mut written = 0u64;
+    for line in text.lines() {
+        let f: Vec<&str> = line.split_ascii_whitespace().collect();
+        if f.len() < 10 || !is_disk(f[2]) {
+            continue;
+        }
+        read = read.saturating_add(f[5].parse().unwrap_or(0));
+        written = written.saturating_add(f[9].parse().unwrap_or(0));
+    }
+    (read, written)
+}
+
+/// Sum of `(rx_bytes, tx_bytes)` in `/proc/net/dev`, excluding loopback.
+pub fn net_dev(text: &str) -> (u64, u64) {
+    let mut rx = 0u64;
+    let mut tx = 0u64;
+    for line in text.lines().skip(2) {
+        let Some((iface, rest)) = line.split_once(':') else {
+            continue;
+        };
+        if iface.trim() == "lo" {
+            continue;
+        }
+        let f: Vec<&str> = rest.split_ascii_whitespace().collect();
+        if f.len() >= 9 {
+            rx = rx.saturating_add(f[0].parse().unwrap_or(0));
+            tx = tx.saturating_add(f[8].parse().unwrap_or(0));
+        }
+    }
+    (rx, tx)
+}
+
+/// `pswpin` (pages swapped in since boot) from `/proc/vmstat`.
+pub fn vmstat_pswpin(text: &str) -> Option<u64> {
+    text.lines()
+        .find_map(|l| l.strip_prefix("pswpin "))
+        .and_then(|v| v.trim().parse().ok())
+}
+
+/// File-backed (page cache) bytes in a cgroup v2 `memory.stat`, which MD-06 excludes.
+pub fn cgroup_file_bytes(text: &str) -> u64 {
+    text.lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(k, _)| *k == "active_file" || *k == "inactive_file")
+        .filter_map(|(_, v)| v.trim().parse::<u64>().ok())
+        .sum()
+}
+
+/// `Pss:` from `/proc/[pid]/smaps_rollup`, in bytes.
+pub fn smaps_rollup_pss(text: &str) -> Option<u64> {
+    text.lines()
+        .find_map(|l| l.strip_prefix("Pss:"))
+        .and_then(|rest| rest.split_ascii_whitespace().next())
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|kib| kib * 1024)
+}
+
+/// `/proc/[pid]/cmdline`: NUL-separated arguments joined with spaces.
+pub fn cmdline(raw: &[u8]) -> String {
+    let trimmed = raw.strip_suffix(&[0]).unwrap_or(raw);
+    String::from_utf8_lossy(trimmed).replace('\0', " ")
+}
+
+/// A friendlier process name than the 15-byte `comm`: the basename of `argv[0]` when `comm`
+/// is a prefix of it (so truncated names are completed), otherwise `comm`.
+pub fn display_name(comm: &str, cmdline: &str) -> String {
+    let argv0 = cmdline.split(' ').next().unwrap_or("");
+    let base = argv0.rsplit('/').next().unwrap_or(argv0);
+    if !base.is_empty() && base.len() > comm.len() && base.starts_with(comm) {
+        base.to_owned()
+    } else {
+        comm.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -384,6 +532,48 @@ mod tests {
             None
         );
         assert_eq!(app_identity("/system.slice/cron.service"), None);
+    }
+
+    #[test]
+    fn snap_services_are_not_apps() {
+        assert_eq!(
+            app_identity("/system.slice/snap.docker.dockerd.service"),
+            None
+        );
+    }
+
+    #[test]
+    fn app_unit_path_prefix() {
+        let p = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-x-1.scope/sub";
+        let (unit, _) = app_unit(p).unwrap();
+        assert!(unit.ends_with("/app-gnome-x-1.scope"));
+    }
+
+    #[test]
+    fn small_parsers() {
+        assert_eq!(statm("1000 250 100 1 0 300 0\n").unwrap(), (250, 100));
+        assert_eq!(
+            status_uid("Name:\tx\nUid:\t1000\t1000\t1000\t1000\n"),
+            Some(1000)
+        );
+        let io = "rchar: 5\nwchar: 6\nsyscr: 1\nsyscw: 1\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 0\n";
+        assert_eq!(pid_io(io).unwrap(), (4096, 8192));
+        let ds = " 259       0 nvme0n1 1 0 100 0 2 0 300 0 0 0 0\n   7       0 loop0 1 0 999 0 0 0 999 0 0 0 0\n";
+        assert_eq!(diskstats(ds, |d| d.starts_with("nvme")), (100, 300));
+        let nd = "Inter-|\n face |\n    lo: 100 1 0 0 0 0 0 0 100 1 0 0 0 0 0 0\n  eth0: 200 2 0 0 0 0 0 0 300 3 0 0 0 0 0 0\n";
+        assert_eq!(net_dev(nd), (200, 300));
+        assert_eq!(vmstat_pswpin("pgpgin 1\npswpin 42\npswpout 3\n"), Some(42));
+        assert_eq!(
+            cgroup_file_bytes("anon 10\nfile 99\nactive_file 5\ninactive_file 7\n"),
+            12
+        );
+        assert_eq!(smaps_rollup_pss("Rss: 10 kB\nPss: 8 kB\n"), Some(8192));
+        assert_eq!(cmdline(b"/usr/bin/foo\0--bar\0"), "/usr/bin/foo --bar");
+        assert_eq!(
+            display_name("gnome-terminal-", "/usr/libexec/gnome-terminal-server"),
+            "gnome-terminal-server"
+        );
+        assert_eq!(display_name("bash", "-bash"), "bash");
     }
 
     #[test]

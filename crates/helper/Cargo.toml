@@ -11,6 +11,7 @@ publish = false
 
 # Keep this crate free of dependencies beyond libc/rustix (SRS NFR-014).
 [dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
 
 [lints]
 workspace = true

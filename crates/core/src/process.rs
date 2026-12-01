@@ -1,19 +1,21 @@
 //! Process identity.
 
+use serde::{Deserialize, Serialize};
+
 /// Uniquely identifies a process across PID reuse.
 ///
 /// `start_time` is field 22 of `/proc/[pid]/stat` (clock ticks since boot). It is fixed for
 /// the lifetime of a process, so `(pid, start_time)` never refers to two different processes
 /// within one boot. Every action and every UI selection is keyed by this, never by PID alone
 /// (SRS FR-042, FR-050).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ProcessKey {
     pub pid: u32,
     pub start_time: u64,
 }
 
 /// Process scheduler state, from field 3 of `/proc/[pid]/stat`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProcessState {
     Running,
     Sleeping,

@@ -15,6 +15,10 @@ path = "src/main.rs"
 
 [dependencies]
 mimamori-core.workspace = true
+rustix = { version = "1.1.6", features = ["process", "param", "fs"] }
+
+[dev-dependencies]
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 
 [lints]
 workspace = true

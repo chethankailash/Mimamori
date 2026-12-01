@@ -4,8 +4,16 @@
 //! recorded fixtures (SRS NFR-030). Filesystem access goes through [`source::ProcFs`], which
 //! can point at the live `/proc` or at a fixture directory.
 //!
-//! `unsafe` is allowed only at the syscall boundary (pidfd), which arrives in milestone M3.
-#![deny(unsafe_code)]
+//! The collector contains no `unsafe` code: pidfd and system parameters come from `rustix`'s
+//! safe API.
+#![forbid(unsafe_code)]
 
+pub mod actions;
+pub mod autostart;
+pub mod desktop;
+pub mod diagnosis;
 pub mod parse;
+pub mod sampler;
+pub mod server;
 pub mod source;
+pub mod users;
