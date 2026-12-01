@@ -54,6 +54,41 @@ with `bench/compare.sh`. The full report is in [bench/results](bench/results/202
 - [Positioning](docs/positioning.md): why this exists alongside GNOME System Monitor, Mission Center and Resources
 - [Architecture](docs/architecture.md): UI, collector and privileged helper; Flatpak host access; IPC
 
+## Install
+
+Mimamori needs Ubuntu 24.04 or newer, or another distribution with GTK 4.14+ and libadwaita 1.5+. Only
+amd64 builds are published so far.
+
+### From the APT repository (recommended: you get updates)
+```sh
+sudo install -d /etc/apt/keyrings
+curl -fsSL https://chethankailash.github.io/Mimamori/mimamori-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/mimamori-archive-keyring.gpg > /dev/null
+sudo tee /etc/apt/sources.list.d/mimamori.sources > /dev/null <<'SOURCES'
+Types: deb
+URIs: https://chethankailash.github.io/Mimamori
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/mimamori-archive-keyring.gpg
+SOURCES
+sudo apt update
+sudo apt install mimamori
+```
+The repository signing key's fingerprint is `09E5 5172 FC7C 8727 BAA1  CC19 7832 1DD7 3095 97C3`.
+
+### From a release download
+Download `mimamori_<version>_amd64.deb` from [Releases](https://github.com/chethankailash/Mimamori/releases),
+check it against `SHA256SUMS`, then run:
+```sh
+sudo apt install ./mimamori_*_amd64.deb
+```
+
+### Uninstall
+```sh
+sudo apt remove mimamori
+```
+
 ## Building from source
 
 ### Requirements

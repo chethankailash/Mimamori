@@ -1,0 +1,108 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching the version in Cargo.toml) to publish:
+#   * a GitHub Release with the .deb and its SHA-256 checksum
+#   * the package in the signed APT repository served from the gh-pages branch
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # The oldest supported Ubuntu, so the package's dependencies work on 24.04 and newer.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag matches Cargo.toml
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "Tag $TAG does not match Cargo.toml version $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev apt-utils
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-deb --locked
+
+      - name: Build the package
+        run: |
+          cargo build --release --workspace --locked
+          cargo deb -p mimamori --no-build
+          cd target/debian
+          sha256sum ./*.deb > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "CHANGELOG.md has no section for $VERSION" >&2
+            exit 1
+          fi
+          cat >> notes.md <<'EOF'
+
+          ## Install
+
+          See the [README](https://github.com/${{ github.repository }}#install) for the APT repository
+          (recommended, gets updates), or download the `.deb` below and run
+          `sudo apt install ./mimamori_*_amd64.deb`.
+          Requires Ubuntu 24.04 or newer (or another distribution with GTK 4.14+ and libadwaita 1.5+).
+          EOF
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          PRERELEASE=""
+          case "$VERSION" in 0.*) PRERELEASE="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" target/debian/*.deb target/debian/SHA256SUMS \
+            --title "Mimamori $VERSION" --notes-file notes.md $PRERELEASE
+
+      - name: Import the APT signing key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          echo "$APT_SIGNING_KEY" | gpg --batch --import
+          GOT=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')
+          WANT=$(cat build-aux/apt-repo/FINGERPRINT)
+          if [ "$GOT" != "$WANT" ]; then
+            echo "Signing key $GOT does not match build-aux/apt-repo/FINGERPRINT ($WANT)" >&2
+            exit 1
+          fi
+
+      - name: Update the APT repository (gh-pages)
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
+            git clone --branch gh-pages --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" site
+          else
+            mkdir site && git -C site init -b gh-pages
+            git -C site remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          fi
+          build-aux/apt-repo/update-repo.sh site target/debian/*.deb
+          cp build-aux/apt-repo/index.html site/index.html
+          cd site
+          git add -A
+          git commit -m "APT repository: mimamori ${{ steps.version.outputs.version }}"
+          git push origin gh-pages

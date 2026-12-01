@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mimamori APT repository</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fafafb; --fg: #1f2328; --muted: #59636e; --code: #eff1f3; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1d1d20; --fg: #e6e6e6; --muted: #a0a0a8; --code: #2a2a2e; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px; }
+  pre { background: var(--code); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+  code { font-family: ui-monospace, monospace; font-size: 14px; }
+  .muted { color: var(--muted); }
+  a { color: #2a78d6; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mimamori APT repository</h1>
+  <p>Mimamori is a task manager for the Linux desktop that shows which app is slowing your computer
+  and closes it safely. <a href="https://github.com/chethankailash/Mimamori">Project page</a>.</p>
+  <h2>Install (Ubuntu 24.04 or newer)</h2>
+  <pre><code>sudo install -d /etc/apt/keyrings
+curl -fsSL https://chethankailash.github.io/Mimamori/mimamori-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/mimamori-archive-keyring.gpg &gt; /dev/null
+sudo tee /etc/apt/sources.list.d/mimamori.sources &gt; /dev/null &lt;&lt;'EOF'
+Types: deb
+URIs: https://chethankailash.github.io/Mimamori
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/mimamori-archive-keyring.gpg
+EOF
+sudo apt update
+sudo apt install mimamori</code></pre>
+  <p class="muted">Updates then arrive with your normal system updates.</p>
+  <h2>Signing key</h2>
+  <p>Packages are signed with this key. Check its fingerprint before trusting it:</p>
+  <pre><code>09E5 5172 FC7C 8727 BAA1  CC19 7832 1DD7 3095 97C3</code></pre>
+  <h2>Uninstall</h2>
+  <pre><code>sudo apt remove mimamori
+sudo rm /etc/apt/sources.list.d/mimamori.sources /etc/apt/keyrings/mimamori-archive-keyring.gpg</code></pre>
+</main>
+</body>
+</html>

@@ -16,7 +16,7 @@ Median of 3 fresh launches, alternating apps. Each app's whole process tree is m
 - OS: Ubuntu 26.04.1 LTS, kernel 7.0.0-44-generic
 - Desktop: ubuntu:GNOME (wayland)
 - Processes running: 348
-- Mimamori: 5dc0187, resources 1.10.2
+- Mimamori: 3361063 (shown as 5dc0187 before the history was rewritten to hide the author's email), resources 1.10.2
 
 ## Notes
 
