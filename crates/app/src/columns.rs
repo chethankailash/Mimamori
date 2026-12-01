@@ -63,7 +63,7 @@ pub fn text_column(
         let item = obj.downcast_ref::<gtk::ListItem>().expect("ListItem");
         let label = gtk::Inscription::builder()
             .xalign(if numeric { 1.0 } else { 0.0 })
-            .min_chars(if numeric { 8 } else { 4 })
+            .min_chars(if numeric { 11 } else { 4 })
             .build();
         if numeric {
             label.add_css_class("numeric");

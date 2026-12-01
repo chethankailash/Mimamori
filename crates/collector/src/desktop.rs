@@ -136,10 +136,68 @@ fn application_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Programs that launch or interpret other programs. A desktop entry whose `Exec=` starts with
+/// one of these says nothing about which app a process belongs to.
+const GENERIC_PROGRAMS: &[&str] = &[
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "env",
+    "python",
+    "python3",
+    "perl",
+    "ruby",
+    "node",
+    "java",
+    "gjs",
+    "mono",
+    "flatpak",
+    "snap",
+    "xdg-open",
+    "gio",
+    "pkexec",
+    "sudo",
+    "systemd-run",
+    "dbus-send",
+    "gapplication",
+    "wine",
+    "steam",
+    "electron",
+];
+
+/// `(Name, program)` pairs from D-Bus session service files. D-Bus-activated apps (GNOME Files,
+/// Terminal, …) often run a program other than the one in their desktop entry, for example
+/// `org.gnome.Terminal` → `gnome-terminal-server`.
+pub fn parse_dbus_service(text: &str) -> Option<(String, String)> {
+    let mut name = None;
+    let mut exec = None;
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("Name=") {
+            name = Some(v.trim().to_owned());
+        } else if let Some(v) = line.strip_prefix("Exec=") {
+            exec = exec_program(v.trim());
+        }
+    }
+    Some((name?, exec?))
+}
+
+fn dbus_service_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = application_dirs()
+        .into_iter()
+        .filter_map(|d| d.parent().map(|p| p.join("dbus-1/services")))
+        .collect();
+    dirs.dedup();
+    dirs
+}
+
 /// Index of all installed desktop entries, refreshed lazily when a lookup misses.
 #[derive(Debug)]
 pub struct DesktopIndex {
     by_id: HashMap<String, DesktopEntry>,
+    /// Program basename → desktop ID, for processes that run outside an app cgroup scope.
+    by_program: HashMap<String, String>,
     loaded_at: Option<Instant>,
 }
 
@@ -155,15 +213,50 @@ impl DesktopIndex {
     pub fn new() -> Self {
         Self {
             by_id: HashMap::new(),
+            by_program: HashMap::new(),
             loaded_at: None,
         }
     }
 
-    /// Builds an index from in-memory entries (tests).
-    pub fn from_entries(entries: impl IntoIterator<Item = DesktopEntry>) -> Self {
-        Self {
+    /// Builds an index from in-memory entries and D-Bus services (tests).
+    pub fn from_entries(
+        entries: impl IntoIterator<Item = DesktopEntry>,
+        dbus: &[(String, String)],
+    ) -> Self {
+        let mut idx = Self {
             by_id: entries.into_iter().map(|e| (e.id.clone(), e)).collect(),
+            by_program: HashMap::new(),
             loaded_at: Some(Instant::now()),
+        };
+        idx.index_programs(dbus);
+        idx
+    }
+
+    /// Maps program names to visible apps. D-Bus service programs win over `Exec=` programs
+    /// because they name the process that actually runs.
+    fn index_programs(&mut self, dbus: &[(String, String)]) {
+        self.by_program.clear();
+        let visible = |e: &DesktopEntry| !e.no_display && !e.hidden;
+        let mut ids: Vec<&String> = self.by_id.keys().collect();
+        ids.sort(); // deterministic when two apps share a program
+        for id in ids {
+            let e = &self.by_id[id];
+            if !visible(e) {
+                continue;
+            }
+            if let Some(prog) = e.exec.as_deref().and_then(exec_program)
+                && !GENERIC_PROGRAMS.contains(&prog.as_str())
+            {
+                self.by_program.entry(prog).or_insert_with(|| id.clone());
+            }
+        }
+        for (name, prog) in dbus {
+            if GENERIC_PROGRAMS.contains(&prog.as_str()) {
+                continue;
+            }
+            if self.by_id.get(name).is_some_and(visible) {
+                self.by_program.insert(prog.clone(), name.clone());
+            }
         }
     }
 
@@ -173,7 +266,27 @@ impl DesktopIndex {
         for dir in application_dirs() {
             scan_dir(&dir, &dir, &mut self.by_id);
         }
+        let mut dbus = Vec::new();
+        for dir in dbus_service_dirs() {
+            let Ok(rd) = fs::read_dir(&dir) else { continue };
+            for e in rd.filter_map(Result::ok) {
+                if let Some(pair) = fs::read_to_string(e.path())
+                    .ok()
+                    .and_then(|t| parse_dbus_service(&t))
+                {
+                    dbus.push(pair);
+                }
+            }
+        }
+        self.index_programs(&dbus);
         self.loaded_at = Some(Instant::now());
+    }
+
+    /// The visible app that runs `program` (a basename), if any.
+    pub fn app_for_program(&mut self, program: &str) -> Option<&DesktopEntry> {
+        self.ensure_loaded(false);
+        let id = self.by_program.get(program)?;
+        self.by_id.get(id)
     }
 
     fn ensure_loaded(&mut self, missed: bool) {
@@ -271,6 +384,57 @@ mod tests {
     }
 
     #[test]
+    fn programs_map_to_apps_including_dbus_services() {
+        let entries = [
+            parse_desktop_entry(
+                "org.gnome.Papers",
+                "[Desktop Entry]\nName=Document Viewer\nExec=papers %U\n",
+            )
+            .unwrap(),
+            parse_desktop_entry(
+                "org.gnome.Terminal",
+                "[Desktop Entry]\nName=Terminal\nExec=gnome-terminal\n",
+            )
+            .unwrap(),
+            parse_desktop_entry(
+                "hidden",
+                "[Desktop Entry]\nName=H\nExec=hidden-prog\nNoDisplay=true\n",
+            )
+            .unwrap(),
+            parse_desktop_entry(
+                "script",
+                "[Desktop Entry]\nName=Script\nExec=python3 /opt/x.py\n",
+            )
+            .unwrap(),
+        ];
+        let svc = parse_dbus_service(
+            "[D-BUS Service]\nName=org.gnome.Terminal\nExec=/usr/libexec/gnome-terminal-server\n",
+        )
+        .unwrap();
+        assert_eq!(
+            svc,
+            ("org.gnome.Terminal".into(), "gnome-terminal-server".into())
+        );
+        let mut idx = DesktopIndex::from_entries(entries, &[svc]);
+        assert_eq!(
+            idx.app_for_program("papers").unwrap().name,
+            "Document Viewer"
+        );
+        assert_eq!(
+            idx.app_for_program("gnome-terminal-server").unwrap().name,
+            "Terminal"
+        );
+        assert!(
+            idx.app_for_program("hidden-prog").is_none(),
+            "NoDisplay entries are not apps"
+        );
+        assert!(
+            idx.app_for_program("python3").is_none(),
+            "interpreters never match"
+        );
+    }
+
+    #[test]
     fn exec_program_skips_env() {
         assert_eq!(
             exec_program("env FOO=1 /usr/bin/app --x").as_deref(),
@@ -281,14 +445,17 @@ mod tests {
 
     #[test]
     fn snap_lookup_prefers_matching_app() {
-        let mut idx = DesktopIndex::from_entries([
-            parse_desktop_entry(
-                "firmware-updater_firmware-updater-app",
-                "[Desktop Entry]\nName=Firmware Updater\n",
-            )
-            .unwrap(),
-            parse_desktop_entry("firefox_firefox", "[Desktop Entry]\nName=Firefox\n").unwrap(),
-        ]);
+        let mut idx = DesktopIndex::from_entries(
+            [
+                parse_desktop_entry(
+                    "firmware-updater_firmware-updater-app",
+                    "[Desktop Entry]\nName=Firmware Updater\n",
+                )
+                .unwrap(),
+                parse_desktop_entry("firefox_firefox", "[Desktop Entry]\nName=Firefox\n").unwrap(),
+            ],
+            &[],
+        );
         assert_eq!(idx.get_snap("firefox").unwrap().name, "Firefox");
         assert_eq!(
             idx.get_snap("firmware-updater").unwrap().name,

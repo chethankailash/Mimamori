@@ -39,6 +39,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   locale during startup.
 
 ### Fixed
+- Apps started through D-Bus activation (GNOME Files, Document Viewer, Terminal, …) now appear in the Apps
+  view. They run in `dbus.service` or a service unit instead of an app scope, so they are matched by
+  program, using desktop entries and D-Bus service files. Their child processes, such as a terminal's
+  shells, are grouped under them. Interpreters and launchers (`sh`, `python3`, `flatpak`, …) never match.
+- The numeric columns are wide enough for values like "204.8 kB/s".
+- The UI re-sorts only the visible list and formats text only when values change. With the window visible,
+  UI CPU dropped from 5.3% to 0.9% of one core (total with collector: 1.6%; Resources measured 11.5% on
+  the same machine).
 - Sorted lists that are scrolled to the top now stay at the top as rows re-sort on each refresh. GTK
   anchors the view to a row, so before this the view slowly drifted down.
 - The collector no longer panics on a cgroup name with a multi-byte character right after `\x`.

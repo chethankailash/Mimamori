@@ -72,6 +72,9 @@ struct AppAcc {
     disk: f64,
     disk_known: bool,
     proc_mem: u64,
+    /// Memory of members found by program matching rather than by cgroup (not covered by any
+    /// `unit_paths` cgroup).
+    outside_mem: u64,
     unit_paths: BTreeSet<String>,
     members: Vec<ProcessKey>,
     all_stopped: bool,
@@ -370,6 +373,7 @@ impl Sampler {
         }
         self.procs.retain(|k, _| seen.contains(k));
 
+        self.match_outside_scopes(&processes, &mut idents);
         let apps = self.group_apps(&mut processes, &idents, now);
 
         system.process_count = u32::try_from(processes.len()).unwrap_or(u32::MAX);
@@ -543,6 +547,19 @@ impl Sampler {
         })
     }
 
+    /// See [`match_outside_scopes`].
+    fn match_outside_scopes(
+        &mut self,
+        processes: &[ProcessSample],
+        idents: &mut [Option<(String, AppIdentity)>],
+    ) {
+        let me = rustix::process::getuid().as_raw();
+        let desktop = &mut self.desktop;
+        match_outside_scopes(processes, idents, me, |prog| {
+            desktop.app_for_program(prog).map(|e| e.id.clone())
+        });
+    }
+
     fn group_apps(
         &mut self,
         processes: &mut [ProcessSample],
@@ -579,7 +596,11 @@ impl Sampler {
                 acc.disk_known = true;
             }
             acc.proc_mem += p.mem_bytes;
-            acc.unit_paths.insert(unit.clone());
+            if unit.is_empty() {
+                acc.outside_mem += p.mem_bytes;
+            } else {
+                acc.unit_paths.insert(unit.clone());
+            }
             acc.members.push(p.key);
             if p.state != ProcessState::Stopped {
                 acc.all_stopped = false;
@@ -626,7 +647,10 @@ impl Sampler {
                     displayable: r.displayable,
                     status,
                     cpu_core_percent: acc.cpu,
-                    mem_bytes: cg_mem.unwrap_or(acc.proc_mem),
+                    mem_bytes: match cg_mem {
+                        Some(m) if !acc.unit_paths.is_empty() => m + acc.outside_mem,
+                        _ => acc.proc_mem,
+                    },
                     disk_bps: acc.disk_known.then_some(acc.disk),
                     members: acc.members.clone(),
                 })
@@ -701,9 +725,137 @@ impl Sampler {
     }
 }
 
+/// Finds apps for the user's processes that run outside an app cgroup scope.
+///
+/// D-Bus-activated apps (GNOME Files, Document Viewer, Terminal, …) run in `dbus.service` or
+/// their own service unit, so cgroups alone miss them. First, a process whose program is a
+/// visible app's program (`app_for_program`, built from desktop entries and D-Bus service files)
+/// becomes that app. Then, remaining processes join the nearest such ancestor, so a terminal's
+/// shells and a viewer's helper processes count toward their app. Matched processes get an empty
+/// unit path, so their memory is counted per process instead of per cgroup.
+pub fn match_outside_scopes(
+    processes: &[ProcessSample],
+    idents: &mut [Option<(String, AppIdentity)>],
+    me: u32,
+    mut app_for_program: impl FnMut(&str) -> Option<String>,
+) {
+    let mut matched: HashMap<u32, AppIdentity> = HashMap::new();
+    for (p, ident) in processes.iter().zip(idents.iter_mut()) {
+        if ident.is_some() || p.uid != me {
+            continue;
+        }
+        let argv0 = p.cmdline.split(' ').next().unwrap_or("");
+        let prog = argv0.rsplit('/').next().unwrap_or(argv0);
+        if prog.is_empty() {
+            continue;
+        }
+        if let Some(app_id) = app_for_program(prog) {
+            let id = AppIdentity::Desktop {
+                app_id,
+                launcher: None,
+            };
+            matched.insert(p.key.pid, id.clone());
+            *ident = Some((String::new(), id));
+        }
+    }
+    if matched.is_empty() {
+        return;
+    }
+    let ppid: HashMap<u32, u32> = processes.iter().map(|p| (p.key.pid, p.ppid)).collect();
+    for (p, ident) in processes.iter().zip(idents.iter_mut()) {
+        if ident.is_some() || p.uid != me {
+            continue;
+        }
+        let mut cur = p.ppid;
+        for _ in 0..32 {
+            if cur <= 1 {
+                break;
+            }
+            if let Some(id) = matched.get(&cur) {
+                *ident = Some((String::new(), id.clone()));
+                break;
+            }
+            match ppid.get(&cur) {
+                Some(&next) => cur = next,
+                None => break,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn proc_sample(pid: u32, ppid: u32, uid: u32, cmdline: &str) -> ProcessSample {
+        ProcessSample {
+            key: ProcessKey { pid, start_time: 1 },
+            ppid,
+            name: String::new(),
+            cmdline: cmdline.into(),
+            uid,
+            user: String::new(),
+            state: ProcessState::Sleeping,
+            cpu_core_percent: 0.0,
+            mem_bytes: 0,
+            rss_bytes: 0,
+            disk_bps: None,
+            threads: 1,
+            protection: mimamori_core::protocol::Protection::None,
+            app: None,
+        }
+    }
+
+    #[test]
+    fn dbus_activated_apps_and_children_are_grouped() {
+        let procs = [
+            proc_sample(10, 1, 1000, "/usr/libexec/gnome-terminal-server"),
+            proc_sample(11, 10, 1000, "bash"),
+            proc_sample(12, 11, 1000, "vim notes.txt"),
+            proc_sample(20, 1, 1000, "/usr/bin/nautilus --gapplication-service"),
+            proc_sample(30, 1, 0, "/usr/libexec/gnome-terminal-server"), // other user
+            proc_sample(40, 1, 1000, "/usr/bin/some-daemon"),
+            proc_sample(50, 1, 1000, "/usr/bin/firefox"), // already in an app scope
+        ];
+        let mut idents: Vec<Option<(String, AppIdentity)>> = vec![None; procs.len()];
+        let firefox = AppIdentity::Desktop {
+            app_id: "firefox".into(),
+            launcher: Some("gnome".into()),
+        };
+        idents[6] = Some((
+            "/app.slice/app-gnome-firefox-50.scope".into(),
+            firefox.clone(),
+        ));
+        match_outside_scopes(&procs, &mut idents, 1000, |prog| match prog {
+            "gnome-terminal-server" => Some("org.gnome.Terminal".into()),
+            "nautilus" => Some("org.gnome.Nautilus".into()),
+            _ => None,
+        });
+        let app = |i: usize| match &idents[i] {
+            Some((_, AppIdentity::Desktop { app_id, .. })) => Some(app_id.as_str()),
+            _ => None,
+        };
+        assert_eq!(app(0), Some("org.gnome.Terminal"));
+        assert_eq!(
+            app(1),
+            Some("org.gnome.Terminal"),
+            "child shell joins Terminal"
+        );
+        assert_eq!(
+            app(2),
+            Some("org.gnome.Terminal"),
+            "grandchild joins Terminal"
+        );
+        assert_eq!(app(3), Some("org.gnome.Nautilus"));
+        assert_eq!(app(4), None, "other users' processes are not matched");
+        assert_eq!(app(5), None);
+        assert_eq!(
+            idents[6].as_ref().map(|(_, i)| i),
+            Some(&firefox),
+            "cgroup identity wins"
+        );
+        assert!(idents[0].as_ref().is_some_and(|(unit, _)| unit.is_empty()));
+    }
 
     /// Samples the live system twice and checks basic invariants. This also guards against
     /// panics from processes that exit mid-sample.

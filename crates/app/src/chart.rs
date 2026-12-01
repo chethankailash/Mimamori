@@ -130,7 +130,10 @@ impl Chart {
                 }
             }
         }
-        self.widget.queue_draw();
+        // Hidden charts draw when they are shown again.
+        if self.widget.is_mapped() {
+            self.widget.queue_draw();
+        }
     }
 
     /// The chart's text alternative for screen readers (SRS NFR-040).

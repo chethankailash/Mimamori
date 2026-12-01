@@ -158,15 +158,26 @@ impl TaskRow {
         self.imp().children.borrow().clone()
     }
 
+    /// Updates the numeric columns. Text is formatted only when a value actually changed, which
+    /// is rare for the many idle processes.
     fn set_numbers(&self, cpu: f64, mem: u64, disk: Option<f64>) {
+        let imp = self.imp();
         let cpu = (cpu * 10.0).round() / 10.0;
-        set_if_changed!(self, cpu, set_cpu, cpu);
-        set_if_changed!(self, cpu_text, set_cpu_text, format::percent(cpu));
-        set_if_changed!(self, mem, set_mem, mem);
-        set_if_changed!(self, mem_text, set_mem_text, format::bytes(mem));
-        let d = disk.unwrap_or(0.0).round();
-        set_if_changed!(self, disk, set_disk, d);
-        set_if_changed!(self, disk_text, set_disk_text, format::rate(disk));
+        if imp.cpu.get() != cpu || imp.cpu_text.borrow().is_empty() {
+            self.set_cpu(cpu);
+            self.set_cpu_text(format::percent(cpu));
+        }
+        if imp.mem.get() != mem || imp.mem_text.borrow().is_empty() {
+            self.set_mem(mem);
+            self.set_mem_text(format::bytes(mem));
+        }
+        let d = disk.map(f64::round);
+        let known_changed = disk.is_none() != (*imp.disk_text.borrow() == "—");
+        if imp.disk.get() != d.unwrap_or(0.0) || known_changed || imp.disk_text.borrow().is_empty()
+        {
+            self.set_disk(d.unwrap_or(0.0));
+            self.set_disk_text(format::rate(d));
+        }
     }
 
     fn update_process(&self, p: &ProcessSample, cpu: f64) {

@@ -143,8 +143,10 @@ impl Ui {
                 );
                 self.banner.set_revealed(false);
                 self.store.apply(&s);
-                self.apps.refresh();
-                self.details.refresh();
+                // Re-sort only the list on screen; a hidden one is re-sorted when shown.
+                if let Some(list) = self.current_list() {
+                    list.refresh();
+                }
                 self.performance.update(&s);
                 self.diagnosis.update(&s);
                 self.update_summary(Some(&s));
@@ -638,6 +640,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             if let Some(ui) = weak.upgrade() {
                 if s.visible_child_name().as_deref() == Some("startup") {
                     ui.client.list_autostart();
+                }
+                if let Some(list) = ui.current_list() {
+                    list.refresh();
                 }
                 ui.update_actions();
             }
