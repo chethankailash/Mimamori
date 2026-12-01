@@ -9,12 +9,25 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 
-#[derive(Debug, Default)]
+type Formatter = Box<dyn Fn(&[f64]) -> String>;
+
+#[derive(Default)]
 struct Data {
     series: Vec<VecDeque<f64>>,
     capacity: usize,
+    interval_secs: f64,
+    /// Formats the values at one point in time for the hover tooltip.
+    formatter: Option<Formatter>,
     /// Fixed maximum (for example 100 for percentages); `None` scales to the data.
     max: Option<f64>,
+}
+
+impl std::fmt::Debug for Data {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Data")
+            .field("capacity", &self.capacity)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -28,6 +41,8 @@ impl Chart {
         let data = Rc::new(RefCell::new(Data {
             series: vec![VecDeque::new(); series],
             capacity: 60,
+            interval_secs: 1.0,
+            formatter: None,
             max,
         }));
         let widget = gtk::DrawingArea::builder()
@@ -36,6 +51,39 @@ impl Chart {
             .build();
         widget.set_accessible_role(gtk::AccessibleRole::Img);
         crate::theme::register_redraw(&widget);
+        widget.set_has_tooltip(true);
+        let d = data.clone();
+        // Hover: the values at the pointer's point in time.
+        widget.connect_query_tooltip(move |a, x, _, _, tip| {
+            let d = d.borrow();
+            let Some(first) = d.series.first() else {
+                return false;
+            };
+            let len = first.len();
+            if len == 0 {
+                return false;
+            }
+            let cap = d.capacity.max(2);
+            let step = f64::from(a.width()) / (cap - 1) as f64;
+            let from_right = ((f64::from(a.width()) - f64::from(x)) / step).round() as usize;
+            if from_right >= len {
+                return false;
+            }
+            let i = len - 1 - from_right;
+            let vals: Vec<f64> = d.series.iter().filter_map(|s| s.get(i).copied()).collect();
+            let text = d
+                .formatter
+                .as_ref()
+                .map_or_else(|| format!("{:.1}", vals[0]), |f| f(&vals));
+            let ago = from_right as f64 * d.interval_secs;
+            let when = if ago < 0.5 {
+                gettextrs::gettext("Now")
+            } else {
+                gettextrs::gettext("{} s ago").replace("{}", &format!("{ago:.0}"))
+            };
+            tip.set_text(Some(&format!("{when}: {text}")));
+            true
+        });
         let d = data.clone();
         widget.set_draw_func(move |area, cr, w, h| {
             let d = d.borrow();
@@ -107,9 +155,14 @@ impl Chart {
         Self { widget, data }
     }
 
+    pub fn set_formatter(&self, f: impl Fn(&[f64]) -> String + 'static) {
+        self.data.borrow_mut().formatter = Some(Box::new(f));
+    }
+
     /// Number of points kept (the time window divided by the refresh interval).
-    pub fn set_capacity(&self, n: usize) {
+    pub fn set_capacity(&self, n: usize, interval_secs: f64) {
         let mut d = self.data.borrow_mut();
+        d.interval_secs = interval_secs;
         d.capacity = n.max(2);
         let cap = d.capacity;
         for s in &mut d.series {

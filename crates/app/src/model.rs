@@ -92,6 +92,12 @@ mod imp {
         pub cpu: Cell<f64>,
         #[property(get, set)]
         pub cpu_text: RefCell<String>,
+        /// CPU use as a fraction of the column's full scale (inline bar).
+        #[property(get, set)]
+        pub cpu_frac: Cell<f64>,
+        /// Memory as a fraction of total system memory (inline bar).
+        #[property(get, set)]
+        pub mem_frac: Cell<f64>,
         #[property(get, set)]
         pub mem: Cell<u64>,
         #[property(get, set)]
@@ -127,6 +133,13 @@ impl Default for TaskRow {
     }
 }
 
+/// Full-scale values for the inline usage bars.
+#[derive(Debug, Clone, Copy)]
+pub struct Scale {
+    pub cpu_max: f64,
+    pub mem_total: u64,
+}
+
 /// Sets a property only when its value changes, so unchanged cells are not redrawn.
 macro_rules! set_if_changed {
     ($row:expr, $get:ident, $set:ident, $val:expr) => {{
@@ -160,16 +173,20 @@ impl TaskRow {
 
     /// Updates the numeric columns. Text is formatted only when a value actually changed, which
     /// is rare for the many idle processes.
-    fn set_numbers(&self, cpu: f64, mem: u64, disk: Option<f64>) {
+    fn set_numbers(&self, cpu: f64, mem: u64, disk: Option<f64>, scale: Scale) {
         let imp = self.imp();
         let cpu = (cpu * 10.0).round() / 10.0;
         if imp.cpu.get() != cpu || imp.cpu_text.borrow().is_empty() {
             self.set_cpu(cpu);
             self.set_cpu_text(format::percent(cpu));
+            self.set_cpu_frac((cpu / scale.cpu_max).clamp(0.0, 1.0));
         }
         if imp.mem.get() != mem || imp.mem_text.borrow().is_empty() {
             self.set_mem(mem);
             self.set_mem_text(format::bytes(mem));
+            if scale.mem_total > 0 {
+                self.set_mem_frac((mem as f64 / scale.mem_total as f64).clamp(0.0, 1.0));
+            }
         }
         let d = disk.map(f64::round);
         let known_changed = disk.is_none() != (*imp.disk_text.borrow() == "—");
@@ -180,7 +197,7 @@ impl TaskRow {
         }
     }
 
-    fn update_process(&self, p: &ProcessSample, cpu: f64) {
+    fn update_process(&self, p: &ProcessSample, cpu: f64, scale: Scale) {
         set_if_changed!(self, name, set_name, p.name.clone());
         set_if_changed!(self, pid, set_pid, p.key.pid);
         if self.pid_text().is_empty() {
@@ -194,7 +211,7 @@ impl TaskRow {
             format::process_state(p.state)
         );
         set_if_changed!(self, command, set_command, p.cmdline.clone());
-        self.set_numbers(cpu, p.mem_bytes, p.disk_bps);
+        self.set_numbers(cpu, p.mem_bytes, p.disk_bps, scale);
         let mut d = self.imp().data.borrow_mut();
         d.key = Some(p.key);
         d.label.clone_from(&p.name);
@@ -212,7 +229,7 @@ impl TaskRow {
         }
     }
 
-    fn update_app(&self, a: &AppSample, cpu: f64) {
+    fn update_app(&self, a: &AppSample, cpu: f64, scale: Scale) {
         let label = format!("{} ({})", a.name, a.members.len());
         set_if_changed!(self, name, set_name, label);
         if self.gicon().is_none() {
@@ -237,7 +254,7 @@ impl TaskRow {
         );
         let group = u32::from(a.status != AppStatus::NotResponding);
         set_if_changed!(self, sort_group, set_sort_group, group);
-        self.set_numbers(cpu, a.mem_bytes, a.disk_bps);
+        self.set_numbers(cpu, a.mem_bytes, a.disk_bps, scale);
         let mut d = self.imp().data.borrow_mut();
         d.app_id = Some(a.id.clone());
         d.label.clone_from(&a.name);
@@ -337,6 +354,14 @@ impl Store {
 
     pub fn apply(&self, sample: &Rc<Sample>) {
         let logical = sample.system.logical_cpus;
+        let scale = Scale {
+            cpu_max: if self.per_core.get() {
+                100.0 * f64::from(logical.max(1))
+            } else {
+                100.0
+            },
+            mem_total: sample.system.mem_total,
+        };
 
         // Processes.
         let mut procs = self.procs.borrow_mut();
@@ -349,7 +374,7 @@ impl Store {
                 new_rows.push(r.clone());
                 r
             });
-            row.update_process(p, self.scale(p.cpu_core_percent, logical));
+            row.update_process(p, self.scale(p.cpu_core_percent, logical), scale);
         }
         procs.retain(|k, _| alive.contains(k));
         let rows_by_key = &*procs;
@@ -373,7 +398,7 @@ impl Store {
                 .entry(a.id.clone())
                 .or_insert_with(|| TaskRow::new(RowKind::App))
                 .clone();
-            row.update_app(a, self.scale(a.cpu_core_percent, logical));
+            row.update_app(a, self.scale(a.cpu_core_percent, logical), scale);
             let parent = a.name.to_lowercase();
             let members: Vec<TaskRow> = a
                 .members

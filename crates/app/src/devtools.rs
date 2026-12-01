@@ -83,6 +83,16 @@ pub fn maybe_screenshot(ui: &Rc<Ui>) {
     let Ok(prefix) = std::env::var("MIMAMORI_SCREENSHOT") else {
         return;
     };
+    // MIMAMORI_SCREENSHOT_SIZE=1280x1400 renders at a custom window size.
+    if let Some((w, h)) = std::env::var("MIMAMORI_SCREENSHOT_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+    {
+        ui.window.set_default_size(w, h);
+    }
     let ui = ui.clone();
     glib::spawn_future_local(async move {
         glib::timeout_future(Duration::from_secs(4)).await;
@@ -99,7 +109,11 @@ pub fn maybe_screenshot(ui: &Rc<Ui>) {
                 crate::theme::apply(id);
                 continue;
             }
-            if view == "picker" {
+            if view == "perf-end" {
+                ui.stack.set_visible_child_name("performance");
+                let adj = ui.performance.root.vadjustment();
+                adj.set_value(adj.upper());
+            } else if view == "picker" {
                 let _ = WidgetExt::activate_action(&ui.window, "win.select-theme", None);
             } else {
                 ui.stack.set_visible_child_name(view);

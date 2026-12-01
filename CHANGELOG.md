@@ -25,6 +25,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   pause, per-core CPU scale, "all users" toggle, keyboard shortcuts, an About dialog, and a collector
   watchdog with automatic restart. Sampling pauses while the window is hidden or the screen is locked.
 - Development hooks `MIMAMORI_SCREENSHOT` and `MIMAMORI_DEMO_END` for UI review.
+- **Graphical Performance dashboard**:
+  - stat tiles with meters for CPU, memory, swap and waiting, which turn amber or red with an icon and a
+    word at high load
+  - CPU and memory history
+  - **Memory by App** as a segmented bar with the share inside each block and a legend; colors follow the
+    app, not its rank
+  - meter lists for the top apps by CPU and for time spent waiting on resources (PSI)
+  - disk and network history
+  - a per-core heatmap with the value printed in each tile
+  - hover tooltips on every chart
+
+  Forms and colors follow the dataviz method. The categorical palette was validated against every theme's
+  card surface, with visible labels wherever contrast is below 3:1.
+- **Inline usage bars** behind the CPU and Memory values in the Apps and Details lists.
 - **Color themes** (`Ctrl+T` or menu → Color Theme…): System, Dark Modern, Light Modern, Monokai, Dracula,
   Nord, One Dark, Solarized Dark, Solarized Light and GitHub Light. The arrow keys preview a theme live,
   Enter keeps it and Escape reverts. Charts use the theme's colors. Themes override libadwaita's named

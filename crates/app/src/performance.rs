@@ -1,5 +1,9 @@
-//! Performance view: CPU, memory, disk and network charts, pressure, and per-core usage
-//! (SRS FR-030..FR-033).
+//! Performance view: a graphical dashboard (SRS FR-030..FR-033).
+//!
+//! Stat tiles with meters lead, followed by history charts, memory by app (a segmented bar),
+//! the top apps by CPU and the waiting-for-resources meters, disk and network history, and a
+//! per-core heatmap. Forms follow the dataviz method: meters for ratios against a limit, a
+//! segmented bar for one whole, a one-hue heatmap for many magnitudes, and lines for time.
 
 use gettextrs::gettext;
 use gtk::prelude::*;
@@ -7,18 +11,16 @@ use mimamori_core::protocol::{PressureSnapshot, Sample};
 
 use crate::chart::Chart;
 use crate::format;
+use crate::viz::{CoreHeatmap, Level, MeterList, Part, SegmentedBar, StatTile};
 
 const WINDOW_SECS: u32 = 60;
 
-#[derive(Debug)]
-struct Card {
-    root: gtk::Box,
-    value: gtk::Label,
-    chart: Option<Chart>,
-}
-
-fn card(title: &str, chart: Option<Chart>, legend: Option<&str>) -> Card {
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+fn card(
+    title: &str,
+    subtitle: Option<&str>,
+    body: &impl IsA<gtk::Widget>,
+) -> (gtk::Box, gtk::Label) {
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     root.add_css_class("card");
     root.add_css_class("perf-card");
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -33,36 +35,78 @@ fn card(title: &str, chart: Option<Chart>, legend: Option<&str>) -> Card {
     head.append(&t);
     head.append(&value);
     root.append(&head);
-    if let Some(c) = &chart {
-        root.append(&c.widget);
+    if let Some(s) = subtitle {
+        let l = gtk::Label::builder()
+            .label(s)
+            .xalign(0.0)
+            .wrap(true)
+            .build();
+        l.add_css_class("dim-label");
+        l.add_css_class("caption");
+        root.append(&l);
     }
-    if let Some(l) = legend {
-        let legend = gtk::Label::builder().label(l).xalign(0.0).build();
-        legend.add_css_class("dim-label");
-        legend.add_css_class("caption");
-        root.append(&legend);
-    }
-    Card { root, value, chart }
+    root.append(body);
+    (root, value)
 }
 
-#[derive(Debug)]
-struct PressureRow {
-    bar: gtk::LevelBar,
-    value: gtk::Label,
+fn legend(items: &[&str]) -> gtk::Label {
+    let l = gtk::Label::builder()
+        .label(items.join("    "))
+        .xalign(0.0)
+        .build();
+    l.add_css_class("dim-label");
+    l.add_css_class("caption");
+    l
+}
+
+fn section(min: u32, max: u32) -> gtk::FlowBox {
+    gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .min_children_per_line(min)
+        .max_children_per_line(max)
+        .homogeneous(true)
+        .column_spacing(12)
+        .row_spacing(12)
+        .build()
+}
+
+fn unfocusable(flow: &gtk::FlowBox) {
+    let mut child = flow.first_child();
+    while let Some(c) = child {
+        c.set_focusable(false);
+        child = c.next_sibling();
+    }
+}
+
+fn rate_pair_formatter(a: String, b: String) -> impl Fn(&[f64]) -> String {
+    move |v| {
+        format!(
+            "{a} {} · {b} {}",
+            format::rate(v.first().copied()),
+            format::rate(v.get(1).copied())
+        )
+    }
 }
 
 #[derive(Debug)]
 pub struct PerformancePage {
     pub root: gtk::ScrolledWindow,
-    cpu: Card,
-    mem: Card,
-    disk: Card,
-    net: Card,
-    swap: gtk::Label,
-    pressure: [PressureRow; 3],
-    pressure_note: gtk::Label,
-    cores: gtk::FlowBox,
-    core_bars: std::cell::RefCell<Vec<(gtk::LevelBar, gtk::Label)>>,
+    cpu_tile: StatTile,
+    mem_tile: StatTile,
+    swap_tile: StatTile,
+    wait_tile: StatTile,
+    cpu_chart: Chart,
+    cpu_value: gtk::Label,
+    mem_chart: Chart,
+    mem_value: gtk::Label,
+    mem_bar: SegmentedBar,
+    top_cpu: MeterList,
+    waiting: MeterList,
+    disk_chart: Chart,
+    disk_value: gtk::Label,
+    net_chart: Chart,
+    net_value: gtk::Label,
+    cores: CoreHeatmap,
     window_label: gtk::Label,
 }
 
@@ -71,124 +115,99 @@ impl PerformancePage {
         let window_label = gtk::Label::builder().xalign(0.0).build();
         window_label.add_css_class("dim-label");
 
-        let cpu = card(&gettext("CPU"), Some(Chart::new(1, Some(100.0))), None);
-        let mem = card(&gettext("Memory"), Some(Chart::new(1, Some(100.0))), None);
-        let solid_dashed = |a: &str, b: &str| format!("━ {a}    ┅ {b}");
-        let disk = card(
-            &gettext("Disk"),
-            Some(Chart::new(2, None)),
-            Some(&solid_dashed(&gettext("Read"), &gettext("Write"))),
-        );
-        let net = card(
-            &gettext("Network"),
-            Some(Chart::new(2, None)),
-            Some(&solid_dashed(&gettext("Received"), &gettext("Sent"))),
-        );
-
-        // Swap and pressure.
-        let pcard = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        pcard.add_css_class("card");
-        pcard.add_css_class("perf-card");
-        let ptitle = gtk::Label::builder()
-            .label(gettext("Swap and Pressure"))
-            .xalign(0.0)
-            .build();
-        ptitle.add_css_class("heading");
-        pcard.append(&ptitle);
-        let grid = gtk::Grid::builder()
-            .column_spacing(12)
-            .row_spacing(6)
-            .build();
-        let swap_l = gtk::Label::builder()
-            .label(gettext("Swap used"))
-            .xalign(0.0)
-            .build();
-        let swap = gtk::Label::builder().xalign(1.0).hexpand(true).build();
-        swap.add_css_class("numeric");
-        grid.attach(&swap_l, 0, 0, 1, 1);
-        grid.attach(&swap, 1, 0, 2, 1);
-        let mk = |row: i32, name: String| {
-            let l = gtk::Label::builder().label(&name).xalign(0.0).build();
-            let bar = gtk::LevelBar::builder()
-                .min_value(0.0)
-                .max_value(100.0)
-                .hexpand(true)
-                .valign(gtk::Align::Center)
-                .build();
-            bar.update_property(&[gtk::accessible::Property::Label(&name)]);
-            let value = gtk::Label::builder().xalign(1.0).width_chars(7).build();
-            value.add_css_class("numeric");
-            grid.attach(&l, 0, row, 1, 1);
-            grid.attach(&bar, 1, row, 1, 1);
-            grid.attach(&value, 2, row, 1, 1);
-            PressureRow { bar, value }
-        };
-        let pressure = [
-            mk(1, gettext("CPU pressure")),
-            mk(2, gettext("Memory pressure")),
-            mk(3, gettext("I/O pressure")),
-        ];
-        pcard.append(&grid);
-        let pressure_note = gtk::Label::builder()
-            .label(gettext(
-                "Pressure is the share of the last 10 seconds in which programs had to wait for a resource.",
-            ))
-            .wrap(true)
-            .xalign(0.0)
-            .build();
-        pressure_note.add_css_class("dim-label");
-        pressure_note.add_css_class("caption");
-        pcard.append(&pressure_note);
-
-        // Per-core.
-        let cores_card = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        cores_card.add_css_class("card");
-        cores_card.add_css_class("perf-card");
-        let ctitle = gtk::Label::builder()
-            .label(gettext("CPU Cores"))
-            .xalign(0.0)
-            .build();
-        ctitle.add_css_class("heading");
-        let cores = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .min_children_per_line(4)
-            .max_children_per_line(16)
-            .homogeneous(true)
-            .column_spacing(6)
-            .row_spacing(6)
-            .build();
-        cores_card.append(&ctitle);
-        cores_card.append(&cores);
-
-        let flow = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .min_children_per_line(1)
-            .max_children_per_line(2)
-            .homogeneous(true)
-            .column_spacing(12)
-            .row_spacing(12)
-            .build();
-        for w in [&cpu.root, &mem.root, &disk.root, &net.root] {
-            flow.append(w);
+        // Stat tiles.
+        let cpu_tile = StatTile::new(&gettext("CPU"));
+        let mem_tile = StatTile::new(&gettext("Memory"));
+        let swap_tile = StatTile::new(&gettext("Swap"));
+        let wait_tile = StatTile::new(&gettext("Waiting"));
+        let tiles = section(2, 4);
+        for t in [&cpu_tile, &mem_tile, &swap_tile, &wait_tile] {
+            tiles.append(&t.root);
         }
-        flow.append(&pcard);
-        flow.append(&cores_card);
-        // Cards are not interactive; keep them out of the keyboard focus chain.
-        let mut child = flow.first_child();
-        while let Some(c) = child {
-            c.set_focusable(false);
-            child = c.next_sibling();
+
+        // History.
+        let cpu_chart = Chart::new(1, Some(100.0));
+        cpu_chart.set_formatter(|v| format::percent(v[0]));
+        let mem_chart = Chart::new(1, Some(100.0));
+        mem_chart.set_formatter(|v| gettext("{} in use").replace("{}", &format::percent(v[0])));
+        let (cpu_card, cpu_value) = card(&gettext("CPU History"), None, &cpu_chart.widget);
+        let (mem_card, mem_value) = card(&gettext("Memory History"), None, &mem_chart.widget);
+        let history = section(1, 2);
+        history.append(&cpu_card);
+        history.append(&mem_card);
+
+        // Memory by app.
+        let mem_bar = SegmentedBar::new();
+        let (mem_by_app, _) = card(
+            &gettext("Memory by App"),
+            Some(&gettext("How your memory is shared between apps right now")),
+            &mem_bar.root,
+        );
+
+        // Top apps and waiting.
+        let top_cpu = MeterList::new();
+        let (top_card, _) = card(&gettext("Top Apps by CPU"), None, &top_cpu.root);
+        let waiting = MeterList::new();
+        let (wait_card, _) = card(
+            &gettext("Waiting for Resources"),
+            Some(&gettext(
+                "Share of the last 10 seconds in which programs waited for each resource",
+            )),
+            &waiting.root,
+        );
+        let lists = section(1, 2);
+        lists.append(&top_card);
+        lists.append(&wait_card);
+
+        // Disk and network.
+        let disk_chart = Chart::new(2, None);
+        disk_chart.set_formatter(rate_pair_formatter(gettext("Read"), gettext("Write")));
+        let net_chart = Chart::new(2, None);
+        net_chart.set_formatter(rate_pair_formatter(gettext("Received"), gettext("Sent")));
+        let disk_body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        disk_body.append(&disk_chart.widget);
+        disk_body.append(&legend(&[
+            &format!("━ {}", gettext("Read")),
+            &format!("┅ {}", gettext("Write")),
+        ]));
+        let net_body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        net_body.append(&net_chart.widget);
+        net_body.append(&legend(&[
+            &format!("━ {}", gettext("Received")),
+            &format!("┅ {}", gettext("Sent")),
+        ]));
+        let (disk_card, disk_value) = card(&gettext("Disk"), None, &disk_body);
+        let (net_card, net_value) = card(&gettext("Network"), None, &net_body);
+        let io = section(1, 2);
+        io.append(&disk_card);
+        io.append(&net_card);
+
+        // Cores.
+        let cores = CoreHeatmap::new();
+        let (cores_card, _) = card(
+            &gettext("CPU Cores"),
+            Some(&gettext("Darker tiles are busier")),
+            &cores.widget,
+        );
+
+        for f in [&tiles, &history, &lists, &io] {
+            unfocusable(f);
         }
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
         content.set_margin_top(12);
-        content.set_margin_bottom(12);
+        content.set_margin_bottom(18);
         content.set_margin_start(12);
         content.set_margin_end(12);
+        content.append(&tiles);
+        content.append(&history);
+        content.append(&mem_by_app);
+        content.append(&lists);
+        content.append(&io);
+        content.append(&cores_card);
         content.append(&window_label);
-        content.append(&flow);
         let clamp = adw::Clamp::builder()
-            .maximum_size(1200)
+            .maximum_size(1280)
             .child(&content)
             .build();
         let root = gtk::ScrolledWindow::builder()
@@ -199,15 +218,22 @@ impl PerformancePage {
 
         let page = Self {
             root,
-            cpu,
-            mem,
-            disk,
-            net,
-            swap,
-            pressure,
-            pressure_note,
+            cpu_tile,
+            mem_tile,
+            swap_tile,
+            wait_tile,
+            cpu_chart,
+            cpu_value,
+            mem_chart,
+            mem_value,
+            mem_bar,
+            top_cpu,
+            waiting,
+            disk_chart,
+            disk_value,
+            net_chart,
+            net_value,
             cores,
-            core_bars: std::cell::RefCell::default(),
             window_label,
         };
         page.set_interval(1000);
@@ -216,122 +242,253 @@ impl PerformancePage {
 
     pub fn set_interval(&self, ms: u32) {
         let n = (WINDOW_SECS * 1000 / ms.max(1)) as usize + 1;
-        for c in [&self.cpu, &self.mem, &self.disk, &self.net] {
-            if let Some(ch) = &c.chart {
-                ch.set_capacity(n);
-            }
+        let secs = f64::from(ms) / 1000.0;
+        for c in [
+            &self.cpu_chart,
+            &self.mem_chart,
+            &self.disk_chart,
+            &self.net_chart,
+        ] {
+            c.set_capacity(n, secs);
         }
         self.window_label.set_label(
-            &gettext("Charts show the last {} seconds.").replace("{}", &WINDOW_SECS.to_string()),
+            &gettext("Charts show the last {} seconds. Hover over a chart to see values.")
+                .replace("{}", &WINDOW_SECS.to_string()),
         );
     }
 
-    fn set_pressure(row: &PressureRow, p: Option<PressureSnapshot>) {
-        if let Some(p) = p {
-            row.bar.set_value(f64::from(p.some_avg10).min(100.0));
-            row.value
-                .set_label(&format::percent(f64::from(p.some_avg10)));
-        } else {
-            row.bar.set_value(0.0);
-            row.value.set_label("—");
-        }
+    fn worst_pressure(p: [Option<PressureSnapshot>; 3]) -> Option<f64> {
+        p.iter()
+            .flatten()
+            .map(|x| f64::from(x.some_avg10))
+            .reduce(f64::max)
     }
 
-    pub fn update(&self, s: &Sample) {
+    fn update_tiles(&self, s: &Sample) {
         let sys = &s.system;
         let cpu = f64::from(sys.cpu_percent.unwrap_or(0.0));
-        self.cpu.value.set_label(&format::percent(cpu));
-        if let Some(ch) = &self.cpu.chart {
-            ch.push(&[cpu]);
-            ch.set_description(&gettext("CPU usage {}").replace("{}", &format::percent(cpu)));
-        }
+        let busiest = sys.per_core_percent.iter().copied().fold(0.0_f32, f32::max);
+        let cpu_level = Level::of(cpu, 75.0, 90.0);
+        self.cpu_tile.set(
+            &format::percent(cpu),
+            &gettext("{n} cores · busiest {b}")
+                .replace("{n}", &sys.logical_cpus.to_string())
+                .replace("{b}", &format::percent(f64::from(busiest))),
+            cpu / 100.0,
+            cpu_level,
+            &if cpu_level == Level::Critical {
+                gettext("Overloaded")
+            } else {
+                gettext("Busy")
+            },
+        );
 
-        #[allow(clippy::cast_precision_loss)]
-        let mem_pct = if sys.mem_total > 0 {
-            sys.mem_used as f64 / sys.mem_total as f64 * 100.0
+        let mem_frac = if sys.mem_total > 0 {
+            sys.mem_used as f64 / sys.mem_total as f64
         } else {
             0.0
         };
+        let mem_level = Level::of(mem_frac * 100.0, 80.0, 95.0);
+        self.mem_tile.set(
+            &format::bytes(sys.mem_used),
+            &gettext("of {total} · {pct} in use")
+                .replace("{total}", &format::bytes(sys.mem_total))
+                .replace("{pct}", &format::percent(mem_frac * 100.0)),
+            mem_frac,
+            mem_level,
+            &if mem_level == Level::Critical {
+                gettext("Almost full")
+            } else {
+                gettext("Running low")
+            },
+        );
+
+        if sys.swap_total == 0 {
+            self.swap_tile
+                .set("—", &gettext("No swap configured"), 0.0, Level::Normal, "");
+        } else {
+            let f = sys.swap_used as f64 / sys.swap_total as f64;
+            let level = Level::of(f * 100.0, 50.0, 80.0);
+            self.swap_tile.set(
+                &format::bytes(sys.swap_used),
+                &gettext("of {}").replace("{}", &format::bytes(sys.swap_total)),
+                f,
+                level,
+                &if level == Level::Critical {
+                    gettext("Heavy swapping")
+                } else {
+                    gettext("In use")
+                },
+            );
+        }
+
+        match Self::worst_pressure([sys.pressure_cpu, sys.pressure_memory, sys.pressure_io]) {
+            Some(w) => {
+                let level = Level::of(w, 10.0, 25.0);
+                self.wait_tile.set(
+                    &format::percent(w),
+                    &gettext("Programs waiting for a resource"),
+                    w / 100.0,
+                    level,
+                    &if level == Level::Critical {
+                        gettext("Slowed down")
+                    } else {
+                        gettext("Some delay")
+                    },
+                );
+            }
+            None => self.wait_tile.set(
+                "—",
+                &gettext("Not available on this system"),
+                0.0,
+                Level::Normal,
+                "",
+            ),
+        }
+    }
+
+    fn update_memory_by_app(&self, s: &Sample) {
+        let sys = &s.system;
+        let mut apps: Vec<_> = s.apps.iter().collect();
+        apps.sort_by_key(|a| std::cmp::Reverse(a.mem_bytes));
+        apps.truncate(5);
+        let mut parts: Vec<Part> = apps
+            .iter()
+            .map(|a| Part {
+                key: Some(a.id.clone()),
+                name: a.name.clone(),
+                value: a.mem_bytes as f64,
+                amount: format::bytes(a.mem_bytes),
+                remainder: false,
+            })
+            .collect();
+        let top: u64 = apps.iter().map(|a| a.mem_bytes).sum();
+        let other = sys.mem_used.saturating_sub(top);
+        parts.push(Part {
+            key: None,
+            name: gettext("Everything else"),
+            value: other as f64,
+            amount: format::bytes(other),
+            remainder: false,
+        });
+        parts.push(Part {
+            key: None,
+            name: gettext("Available"),
+            value: sys.mem_available as f64,
+            amount: format::bytes(sys.mem_available),
+            remainder: true,
+        });
+        // Work in MiB so the bar only redraws when something visibly changes.
+        for p in &mut parts {
+            p.value = (p.value / 1_048_576.0).round();
+        }
+        self.mem_bar
+            .set(parts, (sys.mem_total as f64 / 1_048_576.0).round());
+    }
+
+    fn update_lists(&self, s: &Sample) {
+        let sys = &s.system;
+        let logical = f64::from(sys.logical_cpus.max(1));
+        let mut by_cpu: Vec<_> = s.apps.iter().filter(|a| a.cpu_core_percent > 0.0).collect();
+        by_cpu.sort_by(|a, b| b.cpu_core_percent.total_cmp(&a.cpu_core_percent));
+        by_cpu.truncate(5);
+        let items: Vec<(String, f64, String, Level)> = if by_cpu.is_empty() {
+            vec![(
+                gettext("All apps are idle"),
+                0.0,
+                "0%".to_owned(),
+                Level::Normal,
+            )]
+        } else {
+            by_cpu
+                .iter()
+                .map(|a| {
+                    let pct = f64::from(a.cpu_core_percent) / logical;
+                    (
+                        a.name.clone(),
+                        pct / 100.0,
+                        format::percent(pct),
+                        Level::of(pct, 75.0, 90.0),
+                    )
+                })
+                .collect()
+        };
+        self.top_cpu.set(&items);
+
+        let row = |name: String, p: Option<PressureSnapshot>| match p {
+            Some(p) => {
+                let v = f64::from(p.some_avg10);
+                (
+                    name,
+                    v / 100.0,
+                    format::percent(v),
+                    Level::of(v, 10.0, 25.0),
+                )
+            }
+            None => (name, 0.0, "—".to_owned(), Level::Normal),
+        };
+        self.waiting.set(&[
+            row(gettext("CPU"), sys.pressure_cpu),
+            row(gettext("Memory"), sys.pressure_memory),
+            row(gettext("Disk I/O"), sys.pressure_io),
+        ]);
+    }
+
+    fn mem_pct(s: &Sample) -> f64 {
+        let sys = &s.system;
+        if sys.mem_total > 0 {
+            sys.mem_used as f64 / sys.mem_total as f64 * 100.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Records chart history. Cheap; runs on every sample even while the page is hidden, so
+    /// the charts are continuous when it is shown.
+    pub fn push_history(&self, s: &Sample) {
+        let sys = &s.system;
+        self.cpu_chart
+            .push(&[f64::from(sys.cpu_percent.unwrap_or(0.0))]);
+        self.mem_chart.push(&[Self::mem_pct(s)]);
+        self.disk_chart.push(&[
+            sys.disk_read_bps.unwrap_or(0.0),
+            sys.disk_write_bps.unwrap_or(0.0),
+        ]);
+        self.net_chart
+            .push(&[sys.net_rx_bps.unwrap_or(0.0), sys.net_tx_bps.unwrap_or(0.0)]);
+    }
+
+    /// Updates everything else. Called only while the page is visible (and when it is shown).
+    pub fn update(&self, s: &Sample) {
+        let sys = &s.system;
+        self.update_tiles(s);
+
+        let cpu = f64::from(sys.cpu_percent.unwrap_or(0.0));
+        self.cpu_chart
+            .set_description(&gettext("CPU usage {}").replace("{}", &format::percent(cpu)));
+        self.cpu_value.set_label(&format::percent(cpu));
         let mem_text = gettext("{used} of {total}")
             .replace("{used}", &format::bytes(sys.mem_used))
             .replace("{total}", &format::bytes(sys.mem_total));
-        self.mem.value.set_label(&mem_text);
-        if let Some(ch) = &self.mem.chart {
-            ch.push(&[mem_pct]);
-            ch.set_description(&gettext("Memory in use {}").replace("{}", &mem_text));
-        }
+        self.mem_chart
+            .set_description(&gettext("Memory in use {}").replace("{}", &mem_text));
+        self.mem_value.set_label(&mem_text);
+
+        self.update_memory_by_app(s);
+        self.update_lists(s);
 
         let both =
             |a: Option<f64>, b: Option<f64>| format!("{} / {}", format::rate(a), format::rate(b));
-        self.disk
-            .value
-            .set_label(&both(sys.disk_read_bps, sys.disk_write_bps));
-        if let Some(ch) = &self.disk.chart {
-            ch.push(&[
-                sys.disk_read_bps.unwrap_or(0.0),
-                sys.disk_write_bps.unwrap_or(0.0),
-            ]);
-            ch.set_description(
-                &gettext("Disk read and write {}")
-                    .replace("{}", &both(sys.disk_read_bps, sys.disk_write_bps)),
-            );
-        }
-        self.net
-            .value
-            .set_label(&both(sys.net_rx_bps, sys.net_tx_bps));
-        if let Some(ch) = &self.net.chart {
-            ch.push(&[sys.net_rx_bps.unwrap_or(0.0), sys.net_tx_bps.unwrap_or(0.0)]);
-            ch.set_description(
-                &gettext("Network received and sent {}")
-                    .replace("{}", &both(sys.net_rx_bps, sys.net_tx_bps)),
-            );
-        }
+        let disk = both(sys.disk_read_bps, sys.disk_write_bps);
+        self.disk_value.set_label(&disk);
+        self.disk_chart
+            .set_description(&gettext("Disk read and write {}").replace("{}", &disk));
+        let net = both(sys.net_rx_bps, sys.net_tx_bps);
+        self.net_value.set_label(&net);
+        self.net_chart
+            .set_description(&gettext("Network received and sent {}").replace("{}", &net));
 
-        self.swap.set_label(
-            &gettext("{used} of {total}")
-                .replace("{used}", &format::bytes(sys.swap_used))
-                .replace("{total}", &format::bytes(sys.swap_total)),
-        );
-        Self::set_pressure(&self.pressure[0], sys.pressure_cpu);
-        Self::set_pressure(&self.pressure[1], sys.pressure_memory);
-        Self::set_pressure(&self.pressure[2], sys.pressure_io);
-        if sys.pressure_cpu.is_none() {
-            self.pressure_note.set_label(&gettext(
-                "Pressure information is not available on this system (the kernel does not provide PSI).",
-            ));
-        }
-
-        let mut bars = self.core_bars.borrow_mut();
-        if bars.len() != sys.per_core_percent.len() {
-            while let Some(c) = self.cores.first_child() {
-                self.cores.remove(&c);
-            }
-            bars.clear();
-            for i in 0..sys.per_core_percent.len() {
-                let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                let bar = gtk::LevelBar::builder()
-                    .orientation(gtk::Orientation::Vertical)
-                    .inverted(true)
-                    .min_value(0.0)
-                    .max_value(100.0)
-                    .height_request(48)
-                    .halign(gtk::Align::Center)
-                    .build();
-                let name = gettext("Core {}").replace("{}", &(i + 1).to_string());
-                bar.update_property(&[gtk::accessible::Property::Label(&name)]);
-                let l = gtk::Label::new(None);
-                l.add_css_class("caption");
-                l.add_css_class("numeric");
-                b.append(&bar);
-                b.append(&l);
-                b.set_tooltip_text(Some(&name));
-                self.cores.append(&b);
-                bars.push((bar, l));
-            }
-        }
-        for ((bar, l), v) in bars.iter().zip(&sys.per_core_percent) {
-            bar.set_value(f64::from(*v));
-            l.set_label(&format::percent(f64::from(*v)));
-        }
+        self.cores.set(&sys.per_core_percent);
+        self.cores.describe();
     }
 }

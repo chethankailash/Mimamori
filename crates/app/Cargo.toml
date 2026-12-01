@@ -16,6 +16,7 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 gettext-rs = { version = "0.9", features = ["gettext-system"] }
 async-channel = "2.5.0"
 mimamori-core.workspace = true
+pangocairo = "0.22"
 
 [lints]
 workspace = true

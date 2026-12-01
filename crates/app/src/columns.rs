@@ -77,6 +77,48 @@ pub fn text_column(
     col
 }
 
+/// A numeric column with an inline usage bar behind the value (Windows-style heat cells).
+/// `frac_prop` is a 0..=1 `TaskRow` property.
+pub fn meter_column(
+    shape: Shape,
+    title: &str,
+    text_prop: &'static str,
+    frac_prop: &'static str,
+    sorter: Option<&gtk::Sorter>,
+) -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, obj| {
+        let item = obj.downcast_ref::<gtk::ListItem>().expect("ListItem");
+        let bar = gtk::LevelBar::builder()
+            .min_value(0.0)
+            .max_value(1.0)
+            .valign(gtk::Align::Fill)
+            .build();
+        for name in ["low", "high", "full"] {
+            bar.remove_offset_value(Some(name));
+        }
+        bar.add_css_class("cell-meter");
+        let label = gtk::Inscription::builder()
+            .xalign(1.0)
+            .min_chars(11)
+            .margin_end(4)
+            .build();
+        label.add_css_class("numeric");
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&bar));
+        overlay.add_overlay(&label);
+        // The text, not the bar, decides the column width.
+        overlay.set_measure_overlay(&label, true);
+        prop(shape, frac_prop).bind(&bar, "value", Some(item));
+        prop(shape, text_prop).bind(&label, "text", Some(item));
+        item.set_child(Some(&overlay));
+    });
+    let col = gtk::ColumnViewColumn::new(Some(title), Some(factory));
+    col.set_resizable(true);
+    col.set_sorter(sorter);
+    col
+}
+
 /// Name column: icon + name, with a tree expander in the Apps view.
 pub fn name_column(shape: Shape, title: &str) -> gtk::ColumnViewColumn {
     let factory = gtk::SignalListItemFactory::new();

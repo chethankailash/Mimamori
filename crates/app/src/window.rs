@@ -147,7 +147,10 @@ impl Ui {
                 if let Some(list) = self.current_list() {
                     list.refresh();
                 }
-                self.performance.update(&s);
+                self.performance.push_history(&s);
+                if self.stack.visible_child_name().as_deref() == Some("performance") {
+                    self.performance.update(&s);
+                }
                 self.diagnosis.update(&s);
                 self.update_summary(Some(&s));
                 self.update_actions();
@@ -667,6 +670,13 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 }
                 if let Some(list) = ui.current_list() {
                     list.refresh();
+                }
+                // Hidden pages skip updates; bring the dashboard up to date when shown.
+                if s.visible_child_name().as_deref() == Some("performance") {
+                    let last = ui.store.last.borrow().clone();
+                    if let Some(sample) = last {
+                        ui.performance.update(&sample);
+                    }
                 }
                 ui.update_actions();
             }

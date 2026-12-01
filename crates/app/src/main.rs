@@ -18,6 +18,7 @@ mod startup;
 mod tasks;
 mod theme;
 mod theme_picker;
+mod viz;
 mod window;
 
 use adw::prelude::*;
@@ -37,15 +38,30 @@ fn init_i18n() {
 const CSS: &str = "
 .numeric { font-feature-settings: 'tnum'; }
 .perf-card { padding: 12px; }
+.stat-tile { padding: 14px; }
 ";
 
 fn startup(app: &adw::Application) {
     gtk::Window::set_default_icon_name(config::APP_ID);
+    theme::init();
     let Some(display) = gdk::Display::default() else {
         return;
     };
     let css = gtk::CssProvider::new();
-    css.load_from_string(CSS);
+    // Inline usage bars use a translucent accent; the color syntax depends on libadwaita.
+    let accent = if theme::uses_css_variables() {
+        "color-mix(in srgb, var(--accent-bg-color) 24%, transparent)"
+    } else {
+        "alpha(@accent_bg_color, 0.24)"
+    };
+    css.load_from_string(&format!(
+        "{CSS}
+levelbar.cell-meter trough {{ background: none; border: none; box-shadow: none; padding: 0; min-height: 20px; }}
+levelbar.cell-meter block {{ min-height: 20px; border: none; border-radius: 4px; }}
+levelbar.cell-meter block.filled {{ background-color: {accent}; }}
+levelbar.cell-meter block.empty {{ background: none; }}
+"
+    ));
     gtk::style_context_add_provider_for_display(
         &display,
         &css,

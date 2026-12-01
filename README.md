@@ -13,7 +13,7 @@ Mimamori is a native task manager for the Linux desktop (GTK 4 + libadwaita, wri
 | View | What you can do |
 |---|---|
 | **Apps** | See running apps grouped from their processes (Chrome's helpers count as one Chrome), with CPU, memory and disk use. Expand an app to see its processes. Helpers without a window are listed under *Background processes*. |
-| **Performance** | Live CPU, memory, disk and network charts, swap, kernel pressure (PSI) and per-core usage. |
+| **Performance** | A graphical dashboard. Stat tiles show CPU, memory, swap and waiting with meters that warn at high load. Below them: CPU and memory history, a *Memory by App* bar, the top apps by CPU, time spent waiting on CPU, memory and disk, disk and network charts, and a per-core heatmap. Hover over any chart for exact values. |
 | **Diagnosis** | A plain-language answer to "Why is my computer slow?" that names the app causing it, with Show and End Task buttons. |
 | **Details** | Every process, with PID, user, status, CPU, memory, disk and command line. Search, sort, and open Properties. |
 | **Startup** | Turn apps that start at login on or off. Only your own autostart folder is changed. |

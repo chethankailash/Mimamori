@@ -169,18 +169,18 @@ impl ListPage {
         let name = columns::name_column(Shape::Tree, &gettext("Name"));
         let cols = [
             columns::status_column(Shape::Tree, &gettext("Status")),
-            columns::text_column(
+            columns::meter_column(
                 Shape::Tree,
                 &gettext("CPU"),
                 "cpu-text",
-                true,
+                "cpu-frac",
                 Some(&columns::numeric_sorter("cpu")),
             ),
-            columns::text_column(
+            columns::meter_column(
                 Shape::Tree,
                 &gettext("Memory"),
                 "mem-text",
-                true,
+                "mem-frac",
                 Some(&columns::numeric_sorter("mem")),
             ),
             columns::text_column(
@@ -265,18 +265,18 @@ impl ListPage {
                 Some(&columns::string_sorter("user")),
             ),
             columns::status_column(Shape::Flat, &gettext("Status")),
-            columns::text_column(
+            columns::meter_column(
                 Shape::Flat,
                 &gettext("CPU"),
                 "cpu-text",
-                true,
+                "cpu-frac",
                 Some(&columns::numeric_sorter("cpu")),
             ),
-            columns::text_column(
+            columns::meter_column(
                 Shape::Flat,
                 &gettext("Memory"),
                 "mem-text",
-                true,
+                "mem-frac",
                 Some(&columns::numeric_sorter("mem")),
             ),
             columns::text_column(

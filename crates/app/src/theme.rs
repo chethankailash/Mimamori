@@ -229,8 +229,9 @@ pub fn current() -> &'static Theme {
 /// Widgets that paint with theme colors themselves (charts) register here to be redrawn.
 pub fn register_redraw(w: &impl IsA<gtk::Widget>) {
     REDRAW.with(|r| {
-        r.borrow_mut()
-            .push(w.upcast_ref::<gtk::Widget>().downgrade());
+        let mut r = r.borrow_mut();
+        r.retain(|w| w.upgrade().is_some()); // drop destroyed widgets
+        r.push(w.upcast_ref::<gtk::Widget>().downgrade());
     });
 }
 
@@ -249,7 +250,91 @@ pub fn chart_colors() -> [(f64, f64, f64); 2] {
     [rgb(c[0]), rgb(c[1])]
 }
 
-fn uses_css_variables() -> bool {
+/// Status colors for meters (fixed across themes; always paired with an icon and a label).
+pub const STATUS_WARNING: &str = "#fab219";
+pub const STATUS_CRITICAL: &str = "#d03b3b";
+
+/// Categorical slots for parts of a whole (validated with the dataviz palette checks against
+/// every theme's card surface; colors below 3:1 always carry visible labels).
+const CATEGORICAL_LIGHT: [&str; 5] = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4"];
+const CATEGORICAL_DARK: [&str; 5] = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181"];
+
+/// Sequential blue ramp, near-zero first.
+const SEQ_LIGHT: [&str; 7] = [
+    "#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b",
+];
+const SEQ_DARK: [&str; 7] = [
+    "#0d366b", "#184f95", "#256abf", "#2a78d6", "#3987e5", "#6da7ec", "#9ec5f4",
+];
+
+pub fn is_dark() -> bool {
+    match current().palette {
+        Some(_) => current().dark,
+        None => adw::StyleManager::default().is_dark(),
+    }
+}
+
+pub fn accent() -> (f64, f64, f64) {
+    rgb(current().palette.map_or("#3584e4", |p| p.accent))
+}
+
+pub fn hex(s: &str) -> (f64, f64, f64) {
+    rgb(s)
+}
+
+pub fn categorical(slot: usize) -> (f64, f64, f64) {
+    let set = if is_dark() {
+        CATEGORICAL_DARK
+    } else {
+        CATEGORICAL_LIGHT
+    };
+    rgb(set[slot % set.len()])
+}
+
+/// Color for a value in 0..=1 on the sequential ramp.
+pub fn sequential(t: f64) -> (f64, f64, f64) {
+    let ramp = if is_dark() { SEQ_DARK } else { SEQ_LIGHT };
+    let t = t.clamp(0.0, 1.0) * (ramp.len() - 1) as f64;
+    let i = (t.floor() as usize).min(ramp.len() - 2);
+    let f = t - i as f64;
+    let (a, b) = (rgb(ramp[i]), rgb(ramp[i + 1]));
+    (
+        a.0 + (b.0 - a.0) * f,
+        a.1 + (b.1 - a.1) * f,
+        a.2 + (b.2 - a.2) * f,
+    )
+}
+
+/// Near-black or white, whichever reads better on `bg`.
+pub fn ink_on(bg: (f64, f64, f64)) -> (f64, f64, f64) {
+    let lin = |c: f64| {
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let l = 0.2126 * lin(bg.0) + 0.7152 * lin(bg.1) + 0.0722 * lin(bg.2);
+    if l > 0.4 {
+        (0.07, 0.07, 0.07)
+    } else {
+        (1.0, 1.0, 1.0)
+    }
+}
+
+/// Redraws theme-painted widgets when the desktop switches light/dark under "System".
+pub fn init() {
+    adw::StyleManager::default().connect_dark_notify(|_| redraw_all());
+}
+
+fn redraw_all() {
+    REDRAW.with(|r| {
+        r.borrow_mut()
+            .retain(|w| w.upgrade().inspect(gtk::Widget::queue_draw).is_some());
+    });
+}
+
+pub fn uses_css_variables() -> bool {
     adw::major_version() > 1 || (adw::major_version() == 1 && adw::minor_version() >= 6)
 }
 
@@ -324,10 +409,7 @@ pub fn apply(id: &str) {
             *cell = Some(provider);
         }
     });
-    REDRAW.with(|r| {
-        r.borrow_mut()
-            .retain(|w| w.upgrade().inspect(gtk::Widget::queue_draw).is_some());
-    });
+    redraw_all();
 }
 
 #[cfg(test)]
