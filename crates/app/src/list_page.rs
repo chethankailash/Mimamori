@@ -350,12 +350,23 @@ impl ListPage {
         page
     }
 
+    /// Clears the selection. GTK selects the row that receives initial keyboard focus; nothing
+    /// should be selected (and so endable with Delete) until the user picks it.
+    pub fn clear_selection(&self) {
+        self.selection.set_selected(gtk::INVALID_LIST_POSITION);
+    }
+
     /// Connects a lazily built list to its data (no-op after the first call).
     pub fn activate(&self) {
         if let Some((filtered, data)) = &self.lazy
             && filtered.model().is_none()
         {
             filtered.set_model(Some(data));
+            // Focus arriving with the view would select its first row; undo that.
+            let selection = self.selection.clone();
+            glib::idle_add_local_once(move || {
+                selection.set_selected(gtk::INVALID_LIST_POSITION);
+            });
         }
     }
 

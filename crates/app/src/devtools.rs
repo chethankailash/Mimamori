@@ -3,6 +3,8 @@
 //! * `MIMAMORI_SCREENSHOT=/path/prefix` renders each view to `<prefix>-<view>.png` a few seconds
 //!   after startup, then quits. Used to review the UI and to produce `AppStream` screenshots
 //!   without an external screenshot tool (Wayland restricts those).
+//!   `MIMAMORI_SCREENSHOT_VIEWS` takes a comma list of views plus `theme:<id>`, `scheme:light`,
+//!   `scheme:dark`, `picker` and `perf-end` steps; `MIMAMORI_SCREENSHOT_SIZE=WxH` sets the size.
 //! * `MIMAMORI_DEMO_END=/path/prefix` exercises End Task through the real UI action: it spawns a
 //!   cooperative child and one that ignores SIGTERM, ends both, and captures the results.
 
@@ -93,6 +95,10 @@ pub fn maybe_screenshot(ui: &Rc<Ui>) {
     {
         ui.window.set_default_size(w, h);
     }
+    // Ignore the pointer so a resting mouse does not leave hover highlights in the captures.
+    if let Some(content) = adw::prelude::AdwApplicationWindowExt::content(&ui.window) {
+        content.set_can_target(false);
+    }
     let ui = ui.clone();
     glib::spawn_future_local(async move {
         glib::timeout_future(Duration::from_secs(4)).await;
@@ -107,6 +113,27 @@ pub fn maybe_screenshot(ui: &Rc<Ui>) {
             // `theme:<id>` switches the color theme; `picker` opens the theme picker.
             if let Some(id) = view.strip_prefix("theme:") {
                 crate::theme::apply(id);
+                continue;
+            }
+            // `scheme:light` / `scheme:dark` force the default libadwaita style (for screenshots).
+            if let Some(scheme) = view.strip_prefix("scheme:") {
+                adw::StyleManager::default().set_color_scheme(if scheme == "dark" {
+                    adw::ColorScheme::ForceDark
+                } else {
+                    adw::ColorScheme::ForceLight
+                });
+                continue;
+            }
+            if view == "debug-state" {
+                let sel = ui.apps.selection.selected();
+                let focus = gtk::prelude::GtkWindowExt::focus(&ui.window)
+                    .map(|w| format!("{} {:?}", w.type_().name(), w.css_classes()));
+                eprintln!(
+                    "apps selected={sel} n={} details selected={} n={} focus={focus:?}",
+                    ui.apps.selection.n_items(),
+                    ui.details.selection.selected(),
+                    ui.details.selection.n_items()
+                );
                 continue;
             }
             if view == "perf-end" {

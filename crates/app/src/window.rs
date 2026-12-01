@@ -36,6 +36,7 @@ pub struct Ui {
     user_paused: Cell<bool>,
     auto_paused: Cell<bool>,
     ready_probe: Cell<bool>,
+    initial_unselect: Cell<bool>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -150,6 +151,16 @@ impl Ui {
                     s.apps.len()
                 );
                 crate::profile::mark("first-sample");
+                if !self.initial_unselect.replace(true) {
+                    // Initial keyboard focus selects a row; start with nothing selected.
+                    let weak = Rc::downgrade(self);
+                    glib::idle_add_local_once(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.apps.clear_selection();
+                            ui.update_actions();
+                        }
+                    });
+                }
                 self.banner.set_revealed(false);
                 let changed = crate::profile::time("store", || self.store.apply(&s));
                 // Re-sort only the list on screen, and only if its sort key changed; a hidden
@@ -583,6 +594,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             user_paused: Cell::new(false),
             auto_paused: Cell::new(false),
             ready_probe: Cell::new(false),
+            initial_unselect: Cell::new(false),
         }
     });
 
@@ -738,9 +750,9 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     ui.performance.set_interval(ui.settings.interval_ms());
     ui.client.set_interval(ui.settings.interval_ms());
     ui.client.start();
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "devtools"))]
     crate::devtools::maybe_screenshot(&ui);
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "devtools"))]
     crate::devtools::maybe_demo_end(&ui);
 
     // Every other closure holds a weak reference; this one keeps the UI state alive for as

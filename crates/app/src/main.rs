@@ -5,7 +5,7 @@ mod chart;
 mod client;
 mod columns;
 mod config;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "devtools"))]
 mod devtools;
 mod diagnosis;
 mod format;

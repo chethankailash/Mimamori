@@ -18,6 +18,11 @@ async-channel = "2.5.0"
 mimamori-core.workspace = true
 pangocairo = "0.22"
 
+[features]
+# Screenshot and demo hooks (MIMAMORI_SCREENSHOT, MIMAMORI_DEMO_END) in release builds.
+# Always on in debug builds. Never enabled for packages.
+devtools = []
+
 [lints]
 workspace = true
 

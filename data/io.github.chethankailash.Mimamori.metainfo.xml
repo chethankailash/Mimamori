@@ -46,11 +46,40 @@
     <color type="primary" scheme_preference="light">#8ff0a4</color>
     <color type="primary" scheme_preference="dark">#1f6b45</color>
   </branding>
-  <!-- TODO before first Flathub submission: add <screenshots> (SRS PKG-003). -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>Apps grouped from their processes, with CPU, memory and disk use</caption>
+      <image type="source" width="1100" height="720">https://raw.githubusercontent.com/chethankailash/Mimamori/main/data/screenshots/1-apps.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A graphical dashboard: meters, history, memory by app and per-core use</caption>
+      <image type="source" width="1100" height="720">https://raw.githubusercontent.com/chethankailash/Mimamori/main/data/screenshots/2-performance.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Why is my computer slow? A plain-language answer that names the app</caption>
+      <image type="source" width="1100" height="720">https://raw.githubusercontent.com/chethankailash/Mimamori/main/data/screenshots/3-diagnosis.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Dark theme</caption>
+      <image type="source" width="1100" height="720">https://raw.githubusercontent.com/chethankailash/Mimamori/main/data/screenshots/4-dark-theme.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Pick a color theme with live preview</caption>
+      <image type="source" width="1100" height="720">https://raw.githubusercontent.com/chethankailash/Mimamori/main/data/screenshots/5-themes.png</image>
+    </screenshot>
+  </screenshots>
   <releases>
     <release version="0.1.0" date="2026-11-30" type="development">
       <description>
-        <p>Project foundation: workspace, packaging, and continuous integration.</p>
+        <p>First preview release.</p>
+        <ul>
+          <li>Apps view that groups processes by app, including apps started by D-Bus</li>
+          <li>“Why is my computer slow?” diagnosis that names the responsible app</li>
+          <li>Graphical performance dashboard</li>
+          <li>Safe End Task with Force Quit, Suspend and Resume</li>
+          <li>Startup apps</li>
+          <li>Ten color themes</li>
+        </ul>
       </description>
     </release>
   </releases>

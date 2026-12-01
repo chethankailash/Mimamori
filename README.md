@@ -2,6 +2,8 @@
 
 **See what's slowing you down. Fix it safely.**
 
+![Mimamori's Apps view: running apps with CPU, memory and disk use](data/screenshots/1-apps.png)
+
 Mimamori is a native task manager for the Linux desktop (GTK 4 + libadwaita, written in Rust). It shows **apps** instead of a wall of PIDs, explains in plain language **why your computer is slow**, and ends frozen or runaway apps **safely**.
 
 > **Status: alpha.** The P0 feature set works on a live system; see "What works" below and the
@@ -27,6 +29,25 @@ One Dark, Solarized Dark/Light and GitHub Light. The arrow keys preview each one
 
 Keyboard: `Delete` ends the selected task, `Shift+Delete` force quits it, `Ctrl+F` searches, `Ctrl+1`–`Ctrl+5`
 switch views, and `Ctrl+?` lists every shortcut.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Performance dashboard](data/screenshots/2-performance.png) | ![Diagnosis](data/screenshots/3-diagnosis.png) |
+| ![Dark theme](data/screenshots/4-dark-theme.png) | ![Color theme picker](data/screenshots/5-themes.png) |
+
+## Performance
+
+Measured against Resources 1.10.2 on the same laptop (i7-1165G7, Ubuntu 26.04): median of three fresh launches
+with `bench/compare.sh`. The full report is in [bench/results](bench/results/2026-11-30-vs-resources.md).
+
+| | Mimamori | Resources |
+|---|---|---|
+| Steady CPU (% of one core) | 0.97% | 9.73% |
+| CPU used in the first 10 s | 0.63 s | 1.81 s |
+| Memory (PSS) | 52.8 MiB | 87.7 MiB |
+| Time to first data on screen | ~0.45 s | — |
 
 ## Documents
 - [Software Requirements Specification v0.2](docs/SRS.md): what we're building and how we'll know it's done

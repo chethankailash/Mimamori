@@ -24,7 +24,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   a Properties dialog, End Task with a 5-second escalation to Force Quit, Suspend/Resume, update speed,
   pause, per-core CPU scale, "all users" toggle, keyboard shortcuts, an About dialog, and a collector
   watchdog with automatic restart. Sampling pauses while the window is hidden or the screen is locked.
-- Development hooks `MIMAMORI_SCREENSHOT` and `MIMAMORI_DEMO_END` for UI review.
+- Development hooks `MIMAMORI_SCREENSHOT` and `MIMAMORI_DEMO_END` for UI review. They are also available in
+  release builds through the opt-in `devtools` cargo feature, which is never enabled in packages.
+- Screenshots in the AppStream metainfo and the README (`data/screenshots/`).
 - **Graphical Performance dashboard**:
   - stat tiles with meters for CPU, memory, swap and waiting, which turn amber or red with an icon and a
     word at high load
@@ -73,6 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   locale during startup.
 
 ### Fixed
+- No row is selected at launch, or when the Details view is first opened. GTK selected whichever row
+  received initial keyboard focus, so pressing Delete could have targeted a process the user never picked.
 - Apps started through D-Bus activation (GNOME Files, Document Viewer, Terminal, …) now appear in the Apps
   view. They run in `dbus.service` or a service unit instead of an app scope, so they are matched by
   program, using desktop entries and D-Bus service files. Their child processes, such as a terminal's
