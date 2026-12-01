@@ -111,7 +111,7 @@ pub fn maybe_screenshot(ui: &Rc<Ui>) {
             }
             if view == "perf-end" {
                 ui.stack.set_visible_child_name("performance");
-                let adj = ui.performance.root.vadjustment();
+                let adj = ui.performance.page().root.vadjustment();
                 adj.set_value(adj.upper());
             } else if view == "picker" {
                 let _ = WidgetExt::activate_action(&ui.window, "win.select-theme", None);

@@ -14,7 +14,7 @@ use crate::diagnosis::DiagnosisPage;
 use crate::format;
 use crate::list_page::ListPage;
 use crate::model::{RowKind, Store, TaskRow};
-use crate::performance::PerformancePage;
+use crate::performance::LazyPerformance;
 use crate::settings::Settings;
 use crate::startup::StartupPage;
 use crate::tasks;
@@ -28,13 +28,14 @@ pub struct Ui {
     pub stack: adw::ViewStack,
     pub apps: ListPage,
     pub details: ListPage,
-    pub performance: PerformancePage,
+    pub performance: LazyPerformance,
     pub diagnosis: DiagnosisPage,
     pub startup: Rc<StartupPage>,
-    summary: gtk::Label,
+    summary: gtk::Inscription,
     banner: adw::Banner,
     user_paused: Cell<bool>,
     auto_paused: Cell<bool>,
+    ready_probe: Cell<bool>,
 }
 
 impl std::fmt::Debug for Ui {
@@ -90,8 +91,11 @@ impl Ui {
         } else {
             gettext("_Suspend")
         };
-        self.apps.suspend_button.set_label(&label);
-        self.details.suspend_button.set_label(&label);
+        for b in [&self.apps.suspend_button, &self.details.suspend_button] {
+            if b.label().as_deref() != Some(label.as_str()) {
+                b.set_label(&label);
+            }
+        }
     }
 
     fn update_summary(&self, s: Option<&Sample>) {
@@ -115,7 +119,11 @@ impl Ui {
         if self.user_paused.get() {
             text = format!("{text}  ·  {}", gettext("Updates paused"));
         }
-        self.summary.set_label(&text);
+        if self.summary.text().as_deref() != Some(text.as_str()) {
+            self.summary.set_text(Some(&text));
+            self.summary
+                .update_property(&[gtk::accessible::Property::Label(&text)]);
+        }
     }
 
     fn apply_pause(&self) {
@@ -141,19 +149,36 @@ impl Ui {
                     s.processes.len(),
                     s.apps.len()
                 );
+                crate::profile::mark("first-sample");
                 self.banner.set_revealed(false);
-                self.store.apply(&s);
-                // Re-sort only the list on screen; a hidden one is re-sorted when shown.
-                if let Some(list) = self.current_list() {
-                    list.refresh();
+                let changed = crate::profile::time("store", || self.store.apply(&s));
+                // Re-sort only the list on screen, and only if its sort key changed; a hidden
+                // list is re-sorted when shown.
+                crate::profile::time("lists", || {
+                    if let Some(list) = self.current_list() {
+                        list.refresh(changed);
+                    }
+                });
+                crate::profile::time("perf", || {
+                    self.performance.record(&s);
+                    if self.stack.visible_child_name().as_deref() == Some("performance") {
+                        self.performance.page().update(&s);
+                    }
+                });
+                if self.stack.visible_child_name().as_deref() == Some("diagnosis") {
+                    crate::profile::time("diag", || self.diagnosis.update(&s));
                 }
-                self.performance.push_history(&s);
-                if self.stack.visible_child_name().as_deref() == Some("performance") {
-                    self.performance.update(&s);
+                crate::profile::time("chrome", || {
+                    self.update_summary(Some(&s));
+                    self.update_actions();
+                });
+                crate::profile::sample_done();
+                if crate::profile::enabled() && !self.ready_probe.replace(true) {
+                    // "ready": the first data has been painted.
+                    if let Some(clock) = self.window.frame_clock() {
+                        clock.connect_after_paint(|_| crate::profile::mark("ready"));
+                    }
                 }
-                self.diagnosis.update(&s);
-                self.update_summary(Some(&s));
-                self.update_actions();
             }
             ClientEvent::Autostart(list) => self.startup.update(&list),
             ClientEvent::Error(msg) => self.toasts.add_toast(adw::Toast::new(&msg)),
@@ -211,10 +236,14 @@ impl Ui {
     }
 }
 
-fn header_summary() -> gtk::Label {
-    let l = gtk::Label::builder()
+/// The summary line. An `Inscription`, not a `Label`: its size does not depend on its text,
+/// so updating it every second does not re-layout the whole window.
+fn header_summary() -> gtk::Inscription {
+    let l = gtk::Inscription::builder()
         .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .text_overflow(gtk::InscriptionOverflow::EllipsizeEnd)
+        .nat_chars(80)
+        .min_lines(1)
         .margin_start(12)
         .margin_end(12)
         .margin_top(4)
@@ -546,13 +575,14 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
             stack: adw::ViewStack::new(),
             apps,
             details,
-            performance: PerformancePage::new(),
+            performance: LazyPerformance::new(),
             diagnosis: DiagnosisPage::new(show, end),
             startup,
             summary: header_summary(),
             banner,
             user_paused: Cell::new(false),
             auto_paused: Cell::new(false),
+            ready_probe: Cell::new(false),
         }
     });
 
@@ -565,7 +595,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
         "view-grid-symbolic",
     );
     stack.add_titled_with_icon(
-        &ui.performance.root,
+        &ui.performance.container,
         Some("performance"),
         &gettext("Performance"),
         "power-profile-performance-symbolic",
@@ -641,6 +671,7 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
     );
     window.add_breakpoint(bp);
 
+    crate::profile::install(&window);
     add_actions(&ui);
     watch_visibility(&ui);
 
@@ -668,14 +699,23 @@ pub fn build(app: &adw::Application) -> adw::ApplicationWindow {
                 if s.visible_child_name().as_deref() == Some("startup") {
                     ui.client.list_autostart();
                 }
+                if s.visible_child_name().as_deref() == Some("details") {
+                    ui.details.activate();
+                }
                 if let Some(list) = ui.current_list() {
-                    list.refresh();
+                    list.refresh(u32::MAX);
+                }
+                if s.visible_child_name().as_deref() == Some("diagnosis") {
+                    let last = ui.store.last.borrow().clone();
+                    if let Some(sample) = last {
+                        ui.diagnosis.update(&sample);
+                    }
                 }
                 // Hidden pages skip updates; bring the dashboard up to date when shown.
                 if s.visible_child_name().as_deref() == Some("performance") {
                     let last = ui.store.last.borrow().clone();
                     if let Some(sample) = last {
-                        ui.performance.update(&sample);
+                        ui.performance.page().update(&sample);
                     }
                 }
                 ui.update_actions();

@@ -59,6 +59,9 @@ pub fn run() -> io::Result<()> {
     })?;
 
     let mut interval = Duration::from_millis(1000);
+    // MIMAMORI_PROFILE=1: print per-tick cost every 10 ticks (stderr).
+    let profile = std::env::var_os("MIMAMORI_PROFILE").is_some();
+    let mut prof = (0u32, Duration::ZERO, Duration::ZERO, Duration::ZERO);
     let mut paused = false;
     let mut next_tick = Instant::now();
 
@@ -66,8 +69,32 @@ pub fn run() -> io::Result<()> {
         let now = Instant::now();
         if !paused && now >= next_tick {
             let ms = u32::try_from(interval.as_millis()).unwrap_or(MAX_INTERVAL_MS);
+            let t0 = Instant::now();
             let sample = sampler.sample(ms);
+            let t1 = Instant::now();
             send(&Event::Sample(Box::new(sample)))?;
+            if profile {
+                prof.0 += 1;
+                prof.1 += t1 - t0;
+                prof.2 += t1.elapsed();
+                prof.3 = prof.3.max(t1 - t0);
+                if prof.0 == 10 {
+                    let ph = std::mem::take(&mut sampler.phase_times);
+                    let ms = |d: Duration| d.as_secs_f64() * 100.0;
+                    eprintln!(
+                        "[collector] per tick: sample {:.2}ms (max {:.2}ms), send {:.2}ms | system {:.2} list {:.2} processes {:.2} apps {:.2} diagnosis {:.2}",
+                        prof.1.as_secs_f64() * 100.0,
+                        prof.3.as_secs_f64() * 1000.0,
+                        prof.2.as_secs_f64() * 100.0,
+                        ms(ph[0]),
+                        ms(ph[1]),
+                        ms(ph[2]),
+                        ms(ph[3]),
+                        ms(ph[4])
+                    );
+                    prof = (0, Duration::ZERO, Duration::ZERO, Duration::ZERO);
+                }
+            }
             next_tick += interval;
             if next_tick < Instant::now() {
                 // We fell behind (suspend, slow system): don't burst to catch up.

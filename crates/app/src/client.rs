@@ -123,6 +123,34 @@ fn collector_command() -> Result<Command, String> {
     }
 }
 
+enum SpawnError {
+    NotFound(String),
+    Io(std::io::Error),
+}
+
+fn spawn_collector() -> Result<Child, SpawnError> {
+    collector_command()
+        .map_err(SpawnError::NotFound)?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(SpawnError::Io)
+}
+
+thread_local! {
+    static PRESPAWNED: RefCell<Option<Child>> = const { RefCell::new(None) };
+}
+
+/// Starts the collector as early as possible (first thing in `main`), so its first sample is
+/// taken while GTK initializes. The first `Client::start` adopts it. If anything fails here,
+/// `start` simply spawns it normally and reports errors then.
+pub fn prespawn() {
+    if let Ok(child) = spawn_collector() {
+        PRESPAWNED.with(|p| *p.borrow_mut() = Some(child));
+    }
+}
+
 impl Client {
     pub fn new(on_event: impl Fn(ClientEvent) + 'static) -> Self {
         let inner = Inner::default();
@@ -156,22 +184,21 @@ impl Client {
         let generation = self.0.generation.get() + 1;
         self.0.generation.set(generation);
 
-        let mut cmd = match collector_command() {
-            Ok(c) => c,
-            Err(message) => {
-                self.0.fatal.set(true);
-                self.emit(ClientEvent::Disconnected {
-                    message,
-                    retrying: false,
-                });
-                return;
-            }
+        let child = match PRESPAWNED.with(|p| p.borrow_mut().take()) {
+            Some(child) => Ok(child),
+            None => match spawn_collector() {
+                Ok(c) => Ok(c),
+                Err(SpawnError::NotFound(message)) => {
+                    self.0.fatal.set(true);
+                    self.emit(ClientEvent::Disconnected {
+                        message,
+                        retrying: false,
+                    });
+                    return;
+                }
+                Err(SpawnError::Io(e)) => Err(e),
+            },
         };
-        let child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn();
         let mut child = match child {
             Ok(c) => c,
             Err(e) => {

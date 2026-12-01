@@ -23,8 +23,8 @@ use crate::users::Users;
 /// How long a process must stay in `D` state before its app is "not responding" (MD-11).
 const NOT_RESPONDING_AFTER: Duration = Duration::from_secs(10);
 /// Processes that used no CPU since the last tick have their memory and I/O re-read only once
-/// every this many ticks (staggered by PID), which cuts steady-state reads by about two thirds.
-const IDLE_REFRESH_TICKS: u64 = 5;
+/// every this many ticks (staggered by PID). Anything that used CPU is refreshed every tick.
+const IDLE_REFRESH_TICKS: u64 = 10;
 /// Kernel-thread PIDs are cached (they are skipped without reading `stat`) for this long.
 const KTHREAD_CACHE: Duration = Duration::from_secs(10);
 /// New processes may be moved into their app's cgroup shortly after they start, so their
@@ -101,6 +101,45 @@ pub struct Sampler {
     buf: String,
     tick: u64,
     kthreads: (Instant, HashSet<u32>),
+    /// Open `/proc/<pid>/stat` files, re-read with `pread` each tick: one syscall instead of
+    /// open + read + close with a procfs path lookup. A cached file belongs to the process that
+    /// was opened; once it exits, reads fail and the PID is looked up afresh, so PID reuse is
+    /// handled.
+    stat_files: HashMap<u32, std::fs::File>,
+    /// Cached `statm` (kind 0) and `io` (kind 1) files, read the same way.
+    extra_files: HashMap<(u32, u8), std::fs::File>,
+    /// Cached system-wide files (`stat`, `meminfo`, pressure, …), re-read in place each tick.
+    sys_files: HashMap<&'static str, std::fs::File>,
+    sys_buf: Vec<u8>,
+    fd_budget: usize,
+    bytes: Vec<u8>,
+    /// Accumulated time per phase (system, list, processes, apps, diagnosis), for profiling.
+    pub phase_times: [Duration; 5],
+    /// `/proc` kept open and re-listed with `rewind` each tick (no per-entry allocation).
+    proc_dir: Option<rustix::fs::Dir>,
+}
+
+/// Raises the soft open-file limit to the hard limit and returns how many `stat` files may be
+/// cached, leaving headroom for everything else.
+fn stat_fd_budget() -> usize {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let lim = getrlimit(Resource::Nofile);
+    let target = lim.maximum.unwrap_or(65_536).min(65_536);
+    let current = if lim.current.is_some_and(|c| c < target)
+        && setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(target),
+                maximum: lim.maximum,
+            },
+        )
+        .is_ok()
+    {
+        target
+    } else {
+        lim.current.unwrap_or(1024)
+    };
+    usize::try_from(current.saturating_sub(256)).unwrap_or(0)
 }
 
 fn physical_disks() -> HashSet<String> {
@@ -167,6 +206,14 @@ impl Sampler {
             buf: String::new(),
             tick: 0,
             kthreads: (Instant::now(), HashSet::new()),
+            stat_files: HashMap::new(),
+            extra_files: HashMap::new(),
+            sys_files: HashMap::new(),
+            sys_buf: Vec::with_capacity(16 * 1024),
+            fd_budget: stat_fd_budget(),
+            bytes: vec![0; 4096],
+            phase_times: [Duration::ZERO; 5],
+            proc_dir: None,
         }
     }
 
@@ -181,6 +228,118 @@ impl Sampler {
     fn read(&mut self, rel: &str) -> Option<&str> {
         self.fs.read_into(rel, &mut self.buf).ok()?;
         Some(&self.buf)
+    }
+
+    /// Reads a fixed system file (relative to the procfs root) through a cached open file.
+    fn read_sys(&mut self, rel: &'static str) -> Option<&str> {
+        use std::os::unix::fs::FileExt;
+        if !self.sys_files.contains_key(rel) {
+            let f = std::fs::File::open(self.fs.root().join(rel)).ok()?;
+            self.sys_files.insert(rel, f);
+        }
+        let f = self.sys_files.get(rel)?;
+        // Files like /proc/stat can exceed one buffer: read until EOF.
+        self.sys_buf.clear();
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = f.read_at(&mut chunk, self.sys_buf.len() as u64).ok()?;
+            if n == 0 {
+                break;
+            }
+            self.sys_buf.extend_from_slice(&chunk[..n]);
+        }
+        std::str::from_utf8(&self.sys_buf).ok()
+    }
+
+    /// Reads `/proc/<pid>/statm` (kind 0) or `/proc/<pid>/io` (kind 1) into `self.bytes`
+    /// through a cached open file. Returns the number of bytes read.
+    fn read_pid_file(&mut self, pid: u32, kind: u8) -> std::io::Result<usize> {
+        use std::os::unix::fs::FileExt;
+        if let Some(f) = self.extra_files.get(&(pid, kind)) {
+            match f.read_at(&mut self.bytes, 0) {
+                Ok(n) if n > 0 && n < self.bytes.len() => return Ok(n),
+                _ => {
+                    self.extra_files.remove(&(pid, kind));
+                }
+            }
+        }
+        let name = if kind == 0 { "statm" } else { "io" };
+        let file = std::fs::File::open(self.fs.root().join(format!("{pid}/{name}")))?;
+        let n = file.read_at(&mut self.bytes, 0)?;
+        if self.stat_files.len() + self.extra_files.len() < self.fd_budget {
+            self.extra_files.insert((pid, kind), file);
+        }
+        Ok(n)
+    }
+
+    fn pid_text(&self, n: usize) -> Option<&str> {
+        std::str::from_utf8(&self.bytes[..n]).ok()
+    }
+
+    /// Lists PIDs from the procfs root. Falls back to `ProcFs::pids` if the directory cannot be
+    /// kept open.
+    fn list_pids(&mut self) -> Vec<u32> {
+        use rustix::fs::{Dir, Mode, OFlags, open};
+        if self.proc_dir.is_none() {
+            self.proc_dir = open(
+                self.fs.root(),
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .ok()
+            .and_then(|fd| Dir::new(fd).ok());
+        }
+        let Some(dir) = self.proc_dir.as_mut() else {
+            return self.fs.pids().unwrap_or_default();
+        };
+        dir.rewind();
+        let mut pids = Vec::with_capacity(512);
+        while let Some(entry) = dir.read() {
+            let Ok(entry) = entry else { break };
+            let name = entry.file_name().to_bytes();
+            if !name.is_empty() && name.iter().all(u8::is_ascii_digit) {
+                // At most 10 digits: parse without allocating.
+                let pid = name.iter().try_fold(0u32, |acc, &b| {
+                    acc.checked_mul(10)?.checked_add(u32::from(b - b'0'))
+                });
+                if let Some(pid) = pid {
+                    pids.push(pid);
+                }
+            }
+        }
+        pids.sort_unstable();
+        pids
+    }
+
+    /// Reads `/proc/<pid>/stat`, through a cached open file when possible.
+    fn read_stat(&mut self, pid: u32) -> Option<PidStat> {
+        use std::os::unix::fs::FileExt;
+        if let Some(f) = self.stat_files.get(&pid) {
+            match f.read_at(&mut self.bytes, 0) {
+                // A stat line is far shorter than the buffer, so one read gets all of it.
+                Ok(n) if n > 0 && n < self.bytes.len() => {
+                    if let Some(st) = std::str::from_utf8(&self.bytes[..n])
+                        .ok()
+                        .and_then(|t| parse::pid_stat(t).ok())
+                    {
+                        return Some(st);
+                    }
+                }
+                _ => {}
+            }
+            // The cached process exited (or the read was odd): forget it and look up afresh.
+            self.stat_files.remove(&pid);
+            self.extra_files.retain(|(p, _), _| *p != pid);
+        }
+        let file = std::fs::File::open(self.fs.root().join(format!("{pid}/stat"))).ok()?;
+        let n = file.read_at(&mut self.bytes, 0).ok()?;
+        let st = std::str::from_utf8(&self.bytes[..n])
+            .ok()
+            .and_then(|t| parse::pid_stat(t).ok())?;
+        if !st.is_kernel_thread() && self.stat_files.len() < self.fd_budget {
+            self.stat_files.insert(pid, file);
+        }
+        Some(st)
     }
 
     fn resolve(&mut self, ident: &AppIdentity) -> Resolved {
@@ -234,29 +393,29 @@ impl Sampler {
     }
 
     fn system_part(&mut self, now: Instant) -> (SystemSample, f64, Option<ProcStat>) {
-        let stat = self.read("stat").and_then(|t| parse::proc_stat(t).ok());
+        let stat = self.read_sys("stat").and_then(|t| parse::proc_stat(t).ok());
         let mem = self
-            .read("meminfo")
+            .read_sys("meminfo")
             .and_then(|t| parse::meminfo(t).ok())
             .unwrap_or_default();
-        let pressure = |s: &mut Self, r: &str| {
-            s.read(&format!("pressure/{r}"))
+        let pressure = |s: &mut Self, rel: &'static str| {
+            s.read_sys(rel)
                 .and_then(|t| parse::pressure(t).ok())
                 .map(|p| snapshot(&p))
         };
-        let pressure_cpu = pressure(self, "cpu");
-        let pressure_memory = pressure(self, "memory");
-        let pressure_io = pressure(self, "io");
+        let pressure_cpu = pressure(self, "pressure/cpu");
+        let pressure_memory = pressure(self, "pressure/memory");
+        let pressure_io = pressure(self, "pressure/io");
 
         if self.disks.0.elapsed() > Duration::from_secs(60) {
             self.disks = (now, physical_disks());
         }
         let disks = self.disks.1.clone();
         let disk = self
-            .read("diskstats")
+            .read_sys("diskstats")
             .map(|t| parse::diskstats(t, |d| disks.contains(d)));
-        let net = self.read("net/dev").map(parse::net_dev);
-        let pswpin = self.read("vmstat").and_then(parse::vmstat_pswpin);
+        let net = self.read_sys("net/dev").map(parse::net_dev);
+        let pswpin = self.read_sys("vmstat").and_then(parse::vmstat_pswpin);
 
         let secs = self
             .prev
@@ -331,8 +490,12 @@ impl Sampler {
             self.kthreads = (now, HashSet::new());
         }
         let (mut system, secs, _) = self.system_part(now);
+        let t_sys = Instant::now();
+        self.phase_times[0] += t_sys - now;
 
-        let pids = self.fs.pids().unwrap_or_default();
+        let pids = self.list_pids();
+        let t_list = Instant::now();
+        self.phase_times[1] += t_list - t_sys;
         let mut seen: HashSet<ProcessKey> = HashSet::with_capacity(pids.len());
         let mut processes: Vec<ProcessSample> = Vec::with_capacity(pids.len());
         let mut idents: Vec<Option<(String, AppIdentity)>> = Vec::with_capacity(pids.len());
@@ -344,10 +507,7 @@ impl Sampler {
                 continue;
             }
             // Processes may exit at any point below; every failed read just skips them.
-            let Some(st) = self
-                .read(&format!("{pid}/stat"))
-                .and_then(|t| parse::pid_stat(t).ok())
-            else {
+            let Some(st) = self.read_stat(pid) else {
                 continue;
             };
             if st.is_kernel_thread() {
@@ -372,9 +532,16 @@ impl Sampler {
             processes.push(p);
         }
         self.procs.retain(|k, _| seen.contains(k));
+        let alive: HashSet<u32> = seen.iter().map(|k| k.pid).collect();
+        self.stat_files.retain(|pid, _| alive.contains(pid));
+        self.extra_files.retain(|(pid, _), _| alive.contains(pid));
 
+        let t_procs = Instant::now();
+        self.phase_times[2] += t_procs - t_list;
         self.match_outside_scopes(&processes, &mut idents);
         let apps = self.group_apps(&mut processes, &idents, now);
+        let t_apps = Instant::now();
+        self.phase_times[3] += t_apps - t_procs;
 
         system.process_count = u32::try_from(processes.len()).unwrap_or(u32::MAX);
         system.kernel_threads = kernel_threads;
@@ -405,6 +572,7 @@ impl Sampler {
         }
         let history: Vec<HistoryPoint> = self.history.iter().copied().collect();
         let findings = diagnosis::diagnose(&history, &apps, &processes, &THRESHOLDS);
+        self.phase_times[4] += t_apps.elapsed();
 
         Sample {
             elapsed_ms: u64::try_from(now.duration_since(self.started).as_millis())
@@ -470,16 +638,17 @@ impl Sampler {
                 || (self.tick + u64::from(pid)).is_multiple_of(IDLE_REFRESH_TICKS)
         });
         let statm = if full {
-            self.read(&format!("{pid}/statm"))
-                .and_then(|t| parse::statm(t).ok())
+            self.read_pid_file(pid, 0)
+                .ok()
+                .and_then(|n| self.pid_text(n).and_then(|t| parse::statm(t).ok()))
         } else {
             None
         };
         let io_unreadable = self.procs.get(&key).is_some_and(|c| c.io_unreadable);
         let io = if io_unreadable || !full {
             None
-        } else if let Ok(()) = self.fs.read_into(&format!("{pid}/io"), &mut self.buf) {
-            parse::pid_io(&self.buf).ok()
+        } else if let Ok(n) = self.read_pid_file(pid, 1) {
+            self.pid_text(n).and_then(|t| parse::pid_io(t).ok())
         } else {
             if let Some(c) = self.procs.get_mut(&key) {
                 c.io_unreadable = true;
@@ -855,6 +1024,25 @@ mod tests {
             "cgroup identity wins"
         );
         assert!(idents[0].as_ref().is_some_and(|(unit, _)| unit.is_empty()));
+    }
+
+    /// A cached stat file must stop answering once its process exits, so a reused PID is
+    /// never reported with the old process's data.
+    #[test]
+    fn cached_stat_files_drop_exited_processes() {
+        let mut s = Sampler::new(vec![]);
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let first = s.read_stat(pid).expect("readable");
+        assert!(s.stat_files.contains_key(&pid), "file is cached");
+        assert_eq!(s.read_stat(pid).unwrap().start_time, first.start_time);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(s.read_stat(pid).is_none(), "exited process is gone");
+        assert!(!s.stat_files.contains_key(&pid), "stale file dropped");
     }
 
     /// Samples the live system twice and checks basic invariants. This also guards against

@@ -22,6 +22,12 @@ pub struct ListPage {
     filters: Vec<gtk::CustomFilter>,
     needle: Rc<RefCell<String>>,
     pub all_users: Rc<Cell<bool>>,
+    /// For lazily connected lists: the filter model and the data it shows once activated.
+    lazy: Option<(gtk::FilterListModel, gio::ListStore)>,
+    /// Each sortable column and the `TaskRow` property it sorts by.
+    sort_props: Vec<(gtk::ColumnViewColumn, &'static str)>,
+    /// Change bits that always require a re-sort (the Apps view's not-responding group).
+    always_resort_on: u32,
 }
 
 impl ListPage {
@@ -128,6 +134,9 @@ impl ListPage {
             filters,
             needle,
             all_users,
+            lazy: None,
+            sort_props: Vec::new(),
+            always_resort_on: 0,
         }
     }
 
@@ -214,8 +223,14 @@ impl ListPage {
             .build();
         view.set_model(Some(&selection));
         view.sort_by_column(Some(&name), gtk::SortType::Ascending);
+        let mut sort_props = vec![(name.clone(), "name")];
+        sort_props.extend(
+            cols.iter()
+                .cloned()
+                .zip(["status-text", "cpu", "mem", "disk"]),
+        );
 
-        Self::assemble(
+        let mut page = Self::assemble(
             view,
             selection,
             sorters,
@@ -223,7 +238,10 @@ impl ListPage {
             needle,
             Rc::new(Cell::new(false)),
             false,
-        )
+        );
+        page.sort_props = sort_props;
+        page.always_resort_on = crate::model::changed::GROUP;
+        page
     }
 
     /// The Details view: every process, flat.
@@ -245,8 +263,9 @@ impl ListPage {
                 n.is_empty() || r.data().search.contains(n.as_str())
             })
         };
-        let filtered =
-            gtk::FilterListModel::new(Some(store.processes.clone()), Some(filter.clone()));
+        // Connected to the data only when the view is first shown (`activate`): binding ~200 rows
+        // into a hidden column view was the single largest startup cost.
+        let filtered = gtk::FilterListModel::new(None::<gio::ListModel>, Some(filter.clone()));
         let view = gtk::ColumnView::new(None::<gtk::SelectionModel>);
         let name = columns::name_column(Shape::Flat, &gettext("Name"));
         let cols = [
@@ -306,7 +325,7 @@ impl ListPage {
         if let Some(user) = cols.get(1) {
             user.set_fixed_width(120);
         }
-        let sorted = gtk::SortListModel::new(Some(filtered), view.sorter());
+        let sorted = gtk::SortListModel::new(Some(filtered.clone()), view.sorter());
         let selection = gtk::SingleSelection::builder()
             .model(&sorted)
             .autoselect(false)
@@ -315,7 +334,29 @@ impl ListPage {
         view.set_model(Some(&selection));
         view.sort_by_column(cols.get(3), gtk::SortType::Descending);
 
-        Self::assemble(view, selection, sorters, vec![filter], needle, all, true)
+        let mut sort_props = vec![(name.clone(), "name")];
+        sort_props.extend(cols.iter().cloned().zip([
+            "pid",
+            "user",
+            "status-text",
+            "cpu",
+            "mem",
+            "disk",
+            "command",
+        ]));
+        let mut page = Self::assemble(view, selection, sorters, vec![filter], needle, all, true);
+        page.lazy = Some((filtered, store.processes.clone()));
+        page.sort_props = sort_props;
+        page
+    }
+
+    /// Connects a lazily built list to its data (no-op after the first call).
+    pub fn activate(&self) {
+        if let Some((filtered, data)) = &self.lazy
+            && filtered.model().is_none()
+        {
+            filtered.set_model(Some(data));
+        }
     }
 
     pub fn set_all_users(&self, v: bool) {
@@ -326,17 +367,45 @@ impl ListPage {
     }
 
     /// Re-sorts (values changed) and, while searching, re-filters (group membership changed).
-    pub fn refresh(&self) {
-        // GTK keeps the view anchored to a row, so re-sorting would make a list that is
-        // scrolled to the top drift down as rows move. Keep the top in view instead.
-        let adj = self.scrolled.vadjustment();
-        let at_top = adj.value() <= adj.lower() + 1.0;
-        for s in &self.sorters {
-            s.changed(gtk::SorterChange::Different);
-        }
-        if at_top {
-            adj.set_value(adj.lower());
-            glib::idle_add_local_once(move || adj.set_value(adj.lower()));
+    /// Change bits of the property the list is currently sorted by.
+    fn sort_key_bits(&self) -> u32 {
+        let primary = self
+            .view
+            .sorter()
+            .and_downcast::<gtk::ColumnViewSorter>()
+            .and_then(|s| s.primary_sort_column());
+        let col_bits = primary.map_or(0, |col| {
+            self.sort_props
+                .iter()
+                .find(|(c, _)| *c == col)
+                .map_or(u32::MAX, |(_, prop)| {
+                    crate::model::changed::for_property(prop)
+                })
+        });
+        col_bits | self.always_resort_on
+    }
+
+    /// Re-sorts only if a sample changed the sort key (`changed` is from `Store::apply`), and,
+    /// while searching, re-filters. Pass `u32::MAX` to force.
+    pub fn refresh(&self, changed: u32) {
+        if changed & self.sort_key_bits() != 0 {
+            // GTK keeps the view anchored to a row, so re-sorting would make a list that is
+            // scrolled to the top drift down as rows move. Keep the top in view instead.
+            let adj = self.scrolled.vadjustment();
+            let at_top = adj.value() <= adj.lower() + 1.0;
+            for s in &self.sorters {
+                s.changed(gtk::SorterChange::Different);
+            }
+            if at_top && adj.value() > adj.lower() {
+                adj.set_value(adj.lower());
+            }
+            if at_top {
+                glib::idle_add_local_once(move || {
+                    if adj.value() > adj.lower() {
+                        adj.set_value(adj.lower());
+                    }
+                });
+            }
         }
         if !self.needle.borrow().is_empty() {
             for f in &self.filters {

@@ -443,19 +443,25 @@ impl PerformancePage {
         }
     }
 
-    /// Records chart history. Cheap; runs on every sample even while the page is hidden, so
-    /// the charts are continuous when it is shown.
-    pub fn push_history(&self, s: &Sample) {
+    /// The values one sample adds to the charts.
+    pub fn history_point(s: &Sample) -> [f64; 6] {
         let sys = &s.system;
-        self.cpu_chart
-            .push(&[f64::from(sys.cpu_percent.unwrap_or(0.0))]);
-        self.mem_chart.push(&[Self::mem_pct(s)]);
-        self.disk_chart.push(&[
+        [
+            f64::from(sys.cpu_percent.unwrap_or(0.0)),
+            Self::mem_pct(s),
             sys.disk_read_bps.unwrap_or(0.0),
             sys.disk_write_bps.unwrap_or(0.0),
-        ]);
-        self.net_chart
-            .push(&[sys.net_rx_bps.unwrap_or(0.0), sys.net_tx_bps.unwrap_or(0.0)]);
+            sys.net_rx_bps.unwrap_or(0.0),
+            sys.net_tx_bps.unwrap_or(0.0),
+        ]
+    }
+
+    /// Adds one point to every chart.
+    pub fn push_point(&self, v: &[f64; 6]) {
+        self.cpu_chart.push(&[v[0]]);
+        self.mem_chart.push(&[v[1]]);
+        self.disk_chart.push(&[v[2], v[3]]);
+        self.net_chart.push(&[v[4], v[5]]);
     }
 
     /// Updates everything else. Called only while the page is visible (and when it is shown).
@@ -490,5 +496,68 @@ impl PerformancePage {
 
         self.cores.set(&sys.per_core_percent);
         self.cores.describe();
+    }
+}
+
+/// Builds the dashboard only when it is first shown: it is the largest page, and building it at
+/// startup delayed the first painted frame by about 70 ms. Chart history is kept in a small ring
+/// from launch, so the charts are full when the page appears.
+#[derive(Debug)]
+pub struct LazyPerformance {
+    pub container: gtk::Box,
+    page: std::cell::OnceCell<PerformancePage>,
+    history: std::cell::RefCell<std::collections::VecDeque<[f64; 6]>>,
+    interval_ms: std::cell::Cell<u32>,
+}
+
+/// Enough points for the chart window at the fastest refresh (0.5 s).
+const HISTORY_POINTS: usize = 121;
+
+impl LazyPerformance {
+    pub fn new() -> Self {
+        Self {
+            container: gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .vexpand(true)
+                .build(),
+            page: std::cell::OnceCell::new(),
+            history: std::cell::RefCell::default(),
+            interval_ms: std::cell::Cell::new(1000),
+        }
+    }
+
+    /// Records one sample's chart values (always, even before the page exists).
+    pub fn record(&self, s: &Sample) {
+        let point = PerformancePage::history_point(s);
+        {
+            let mut h = self.history.borrow_mut();
+            h.push_back(point);
+            while h.len() > HISTORY_POINTS {
+                h.pop_front();
+            }
+        }
+        if let Some(p) = self.page.get() {
+            p.push_point(&point);
+        }
+    }
+
+    pub fn set_interval(&self, ms: u32) {
+        self.interval_ms.set(ms);
+        if let Some(p) = self.page.get() {
+            p.set_interval(ms);
+        }
+    }
+
+    /// The page, built on first use.
+    pub fn page(&self) -> &PerformancePage {
+        self.page.get_or_init(|| {
+            let p = PerformancePage::new();
+            p.set_interval(self.interval_ms.get());
+            for point in self.history.borrow().iter() {
+                p.push_point(point);
+            }
+            self.container.append(&p.root);
+            p
+        })
     }
 }

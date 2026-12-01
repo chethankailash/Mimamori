@@ -12,6 +12,7 @@ mod format;
 mod list_page;
 mod model;
 mod performance;
+mod profile;
 mod properties;
 mod settings;
 mod startup;
@@ -42,6 +43,7 @@ const CSS: &str = "
 ";
 
 fn startup(app: &adw::Application) {
+    profile::mark("gtk-started");
     gtk::Window::set_default_icon_name(config::APP_ID);
     theme::init();
     let Some(display) = gdk::Display::default() else {
@@ -116,6 +118,9 @@ levelbar.cell-meter block.empty {{ background: none; }}
 }
 
 fn main() -> glib::ExitCode {
+    profile::start();
+    // Start sampling in parallel with GTK's initialization.
+    client::prespawn();
     init_i18n();
     glib::set_application_name(config::APP_NAME);
 
@@ -129,7 +134,9 @@ fn main() -> glib::ExitCode {
             win.present();
             return;
         }
-        window::build(app).present();
+        let win = window::build(app);
+        profile::mark("window-built");
+        win.present();
     });
     app.run()
 }
