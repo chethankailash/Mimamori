@@ -8,11 +8,13 @@ mod config;
 mod window;
 
 use adw::prelude::*;
-use gettextrs::{LocaleCategory, bind_textdomain_codeset, bindtextdomain, setlocale, textdomain};
+use gettextrs::{bind_textdomain_codeset, bindtextdomain, textdomain};
 use gtk::glib;
 
+/// Binds the gettext domain. We deliberately do **not** call `setlocale` ourselves: it is
+/// `unsafe` (RUSTSEC-2026-0244) and this crate forbids `unsafe`. GTK calls
+/// `setlocale(LC_ALL, "")` during startup, before any window or translated string is built.
 fn init_i18n() {
-    setlocale(LocaleCategory::LcAll, "");
     // A missing locale directory is not fatal; strings simply stay untranslated.
     let _ = bindtextdomain(config::GETTEXT_PACKAGE, config::LOCALEDIR);
     let _ = bind_textdomain_codeset(config::GETTEXT_PACKAGE, "UTF-8");

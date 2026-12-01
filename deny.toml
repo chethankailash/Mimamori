@@ -27,6 +27,8 @@ private = { ignore = true }
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Internal crates are referenced by path; they are not published.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

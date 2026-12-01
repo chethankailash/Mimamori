@@ -18,5 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 - GTK bindings updated to gtk4 0.11 and libadwaita 0.9. The minimum supported Rust version is now 1.92.
 
+### Security
+- Updated gettext-rs to 0.9 (RUSTSEC-2026-0244). The app no longer calls `setlocale` itself; GTK sets the
+  locale during startup.
+
 ### Fixed
 - The collector no longer panics on a cgroup name with a multi-byte character right after `\x`.
