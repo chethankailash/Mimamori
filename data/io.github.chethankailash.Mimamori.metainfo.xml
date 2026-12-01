@@ -43,8 +43,8 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <branding>
-    <color type="primary" scheme_preference="light">#a6d1ff</color>
-    <color type="primary" scheme_preference="dark">#1c4a7a</color>
+    <color type="primary" scheme_preference="light">#8ff0a4</color>
+    <color type="primary" scheme_preference="dark">#1f6b45</color>
   </branding>
   <!-- TODO before first Flathub submission: add <screenshots> (SRS PKG-003). -->
   <releases>

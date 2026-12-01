@@ -1,0 +1,102 @@
+//! Development-only helpers (compiled into debug builds only).
+//!
+//! * `MIMAMORI_SCREENSHOT=/path/prefix` renders each view to `<prefix>-<view>.png` a few seconds
+//!   after startup, then quits. Used to review the UI and to produce `AppStream` screenshots
+//!   without an external screenshot tool (Wayland restricts those).
+//! * `MIMAMORI_DEMO_END=/path/prefix` exercises End Task through the real UI action: it spawns a
+//!   cooperative child and one that ignores SIGTERM, ends both, and captures the results.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk::glib;
+use gtk::prelude::*;
+
+use crate::window::Ui;
+
+const VIEWS: [&str; 5] = ["apps", "performance", "diagnosis", "details", "startup"];
+
+fn save(window: &adw::ApplicationWindow, path: &str) -> Result<(), String> {
+    let paintable = gtk::WidgetPaintable::new(Some(window));
+    let (w, h) = (window.width(), window.height());
+    let snapshot = gtk::Snapshot::new();
+    paintable.snapshot(&snapshot, f64::from(w), f64::from(h));
+    let node = snapshot.to_node().ok_or("empty render")?;
+    let renderer = window.renderer().ok_or("no renderer")?;
+    let texture = renderer.render_texture(node, None);
+    texture.save_to_png(path).map_err(|e| e.to_string())
+}
+
+fn select_pid(ui: &Ui, pid: u32) -> bool {
+    let row = ui
+        .store
+        .processes
+        .iter::<crate::model::TaskRow>()
+        .filter_map(Result::ok)
+        .find(|r| r.pid() == pid);
+    let Some(row) = row else { return false };
+    ui.stack.set_visible_child_name("details");
+    ui.details.select_row(&row)
+}
+
+pub fn maybe_demo_end(ui: &Rc<Ui>) {
+    let Ok(prefix) = std::env::var("MIMAMORI_DEMO_END") else {
+        return;
+    };
+    let ui = ui.clone();
+    glib::spawn_future_local(async move {
+        let mut polite = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .expect("spawn");
+        let mut stubborn = std::process::Command::new("sh")
+            .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
+            .spawn()
+            .expect("spawn");
+        glib::timeout_future(Duration::from_secs(4)).await;
+
+        let ok = select_pid(&ui, polite.id());
+        eprintln!("polite selected: {ok}");
+        let _ = WidgetExt::activate_action(&ui.window, "win.end-task", None);
+        glib::timeout_future(Duration::from_millis(1500)).await;
+        let _ = save(&ui.window, &format!("{prefix}-polite.png"));
+        eprintln!("polite exited: {:?}", polite.try_wait());
+
+        let ok = select_pid(&ui, stubborn.id());
+        eprintln!("stubborn selected: {ok}");
+        let _ = WidgetExt::activate_action(&ui.window, "win.end-task", None);
+        glib::timeout_future(Duration::from_millis(6500)).await;
+        let _ = save(&ui.window, &format!("{prefix}-stubborn.png"));
+        eprintln!(
+            "stubborn still running after TERM: {:?}",
+            stubborn.try_wait()
+        );
+        let _ = stubborn.kill();
+        let _ = stubborn.wait();
+        if let Some(app) = ui.window.application() {
+            app.quit();
+        }
+    });
+}
+
+pub fn maybe_screenshot(ui: &Rc<Ui>) {
+    let Ok(prefix) = std::env::var("MIMAMORI_SCREENSHOT") else {
+        return;
+    };
+    let ui = ui.clone();
+    glib::spawn_future_local(async move {
+        glib::timeout_future(Duration::from_secs(4)).await;
+        for view in VIEWS {
+            ui.stack.set_visible_child_name(view);
+            glib::timeout_future(Duration::from_millis(1500)).await;
+            let path = format!("{prefix}-{view}.png");
+            match save(&ui.window, &path) {
+                Ok(()) => eprintln!("saved {path}"),
+                Err(e) => eprintln!("screenshot {view} failed: {e}"),
+            }
+        }
+        if let Some(app) = ui.window.application() {
+            app.quit();
+        }
+    });
+}

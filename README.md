@@ -4,9 +4,26 @@
 
 Mimamori is a native task manager for the Linux desktop (GTK 4 + libadwaita, written in Rust). It shows **apps** instead of a wall of PIDs, explains in plain language **why your computer is slow**, and ends frozen or runaway apps **safely**.
 
-> **Status: pre-alpha (milestone M0, foundation).** The window is empty for now. See the [roadmap](docs/SRS.md#12-milestones).
+> **Status: alpha.** The P0 feature set works on a live system; see "What works" below and the
+> [roadmap](docs/SRS.md#12-milestones).
 >
 > *Mimamori* (見守り) is Japanese for "watching over".
+
+## What works
+| View | What you can do |
+|---|---|
+| **Apps** | See running apps grouped from their processes (Chrome's helpers count as one Chrome), with CPU, memory and disk use. Expand an app to see its processes. Helpers without a window are listed under *Background processes*. |
+| **Performance** | Live CPU, memory, disk and network charts, swap, kernel pressure (PSI) and per-core usage. |
+| **Diagnosis** | A plain-language answer to "Why is my computer slow?" that names the app causing it, with Show and End Task buttons. |
+| **Details** | Every process, with PID, user, status, CPU, memory, disk and command line. Search, sort, and open Properties. |
+| **Startup** | Turn apps that start at login on or off. Only your own autostart folder is changed. |
+
+**End Task** asks a task to close. If it is still running after 5 seconds, you can force quit it. Signals use
+pidfds, so a recycled PID is never hit. Processes that belong to other users are handled through polkit, and
+the session's own critical processes are protected. Sampling pauses while the window is hidden.
+
+Keyboard: `Delete` ends the selected task, `Shift+Delete` force quits it, `Ctrl+F` searches, `Ctrl+1`–`Ctrl+5`
+switch views, and `Ctrl+?` lists every shortcut.
 
 ## Documents
 - [Software Requirements Specification v0.2](docs/SRS.md): what we're building and how we'll know it's done
@@ -33,6 +50,14 @@ sudo dnf install gcc pkgconf-pkg-config gtk4-devel libadwaita-devel
 cargo test --workspace                       # unit and fixture tests
 cargo run -p mimamori                        # the app
 cargo run -p mimamori-collector -- --once    # print one live sample (developer smoke test)
+G_MESSAGES_DEBUG=mimamori cargo run -p mimamori   # with debug logging
+```
+
+Development builds also support two hooks used for UI review:
+
+```sh
+MIMAMORI_SCREENSHOT=/tmp/shot cargo run -p mimamori   # renders every view to /tmp/shot-<view>.png, then quits
+MIMAMORI_DEMO_END=/tmp/demo cargo run -p mimamori     # runs the End Task flow against two test processes
 ```
 
 ### Packages

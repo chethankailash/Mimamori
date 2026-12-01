@@ -52,9 +52,9 @@ is statically linked or linked only against glibc, so it runs on any supported h
 
 `--watch-bus` ensures the host collector dies when the app exits.
 
-## IPC protocol (planned, M1)
+## IPC protocol
 - Transport: the collector's stdin/stdout. Messages are a 4-byte little-endian length followed by a payload.
-- Encoding: a compact binary serde format (decided in M1: `postcard` or `bincode`). The schema lives in
+- Encoding: `postcard` (compact binary serde). The schema lives in
   `core::protocol`.
 - Handshake: the first message from each side carries `PROTOCOL_VERSION`. On mismatch the UI shows an error and
   does not proceed (AC-05).
