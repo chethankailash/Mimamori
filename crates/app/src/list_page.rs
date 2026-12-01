@@ -4,8 +4,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gettextrs::gettext;
-use gtk::gio;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 
 use crate::columns::{self, Shape};
 use crate::model::{Store, TaskRow, matches_deep};
@@ -17,6 +17,7 @@ pub struct ListPage {
     pub selection: gtk::SingleSelection,
     pub search_bar: gtk::SearchBar,
     pub suspend_button: gtk::Button,
+    scrolled: gtk::ScrolledWindow,
     sorters: Vec<gtk::Sorter>,
     filters: Vec<gtk::CustomFilter>,
     needle: Rc<RefCell<String>>,
@@ -122,6 +123,7 @@ impl ListPage {
             selection,
             search_bar,
             suspend_button,
+            scrolled,
             sorters,
             filters,
             needle,
@@ -325,8 +327,16 @@ impl ListPage {
 
     /// Re-sorts (values changed) and, while searching, re-filters (group membership changed).
     pub fn refresh(&self) {
+        // GTK keeps the view anchored to a row, so re-sorting would make a list that is
+        // scrolled to the top drift down as rows move. Keep the top in view instead.
+        let adj = self.scrolled.vadjustment();
+        let at_top = adj.value() <= adj.lower() + 1.0;
         for s in &self.sorters {
             s.changed(gtk::SorterChange::Different);
+        }
+        if at_top {
+            adj.set_value(adj.lower());
+            glib::idle_add_local_once(move || adj.set_value(adj.lower()));
         }
         if !self.needle.borrow().is_empty() {
             for f in &self.filters {

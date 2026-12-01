@@ -86,10 +86,17 @@ pub fn maybe_screenshot(ui: &Rc<Ui>) {
     let ui = ui.clone();
     glib::spawn_future_local(async move {
         glib::timeout_future(Duration::from_secs(4)).await;
-        for view in VIEWS {
+        // MIMAMORI_SCREENSHOT_VIEWS=details,details captures a custom sequence.
+        let custom = std::env::var("MIMAMORI_SCREENSHOT_VIEWS").ok();
+        let views: Vec<String> = custom.map_or_else(
+            || VIEWS.iter().map(ToString::to_string).collect(),
+            |v| v.split(',').map(str::to_owned).collect(),
+        );
+        for (i, view) in views.iter().enumerate() {
+            let view = view.as_str();
             ui.stack.set_visible_child_name(view);
             glib::timeout_future(Duration::from_millis(1500)).await;
-            let path = format!("{prefix}-{view}.png");
+            let path = format!("{prefix}-{i}-{view}.png");
             match save(&ui.window, &path) {
                 Ok(()) => eprintln!("saved {path}"),
                 Err(e) => eprintln!("screenshot {view} failed: {e}"),

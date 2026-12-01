@@ -39,4 +39,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   locale during startup.
 
 ### Fixed
+- Sorted lists that are scrolled to the top now stay at the top as rows re-sort on each refresh. GTK
+  anchors the view to a row, so before this the view slowly drifted down.
 - The collector no longer panics on a cgroup name with a multi-byte character right after `\x`.
