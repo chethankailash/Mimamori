@@ -1,0 +1,16 @@
+[package]
+name = "mimamori-helper"
+description = "Minimal privileged helper for Mimamori, invoked through polkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# Keep this crate free of dependencies beyond libc/rustix (SRS NFR-014).
+[dependencies]
+
+[lints]
+workspace = true

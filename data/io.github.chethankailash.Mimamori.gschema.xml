@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="mimamori">
+  <schema id="io.github.chethankailash.Mimamori" path="/io/github/chethankailash/Mimamori/">
+    <key name="window-width" type="i">
+      <default>960</default>
+      <summary>Window width</summary>
+    </key>
+    <key name="window-height" type="i">
+      <default>640</default>
+      <summary>Window height</summary>
+    </key>
+    <key name="window-maximized" type="b">
+      <default>false</default>
+      <summary>Whether the window is maximized</summary>
+    </key>
+    <key name="refresh-interval-ms" type="u">
+      <range min="500" max="5000"/>
+      <default>1000</default>
+      <summary>Refresh interval</summary>
+      <description>How often live metrics are sampled, in milliseconds (SRS FR-004).</description>
+    </key>
+    <key name="cpu-per-core-scale" type="b">
+      <default>false</default>
+      <summary>Per-core CPU scale</summary>
+      <description>If true, process CPU usage ranges from 0 to N×100% where N is the number of logical CPUs. If false, it ranges from 0 to 100% of the whole machine (SRS MD-02).</description>
+    </key>
+  </schema>
+</schemalist>

@@ -1,0 +1,10 @@
+/target
+/build-dir
+/.flatpak-builder
+/repo
+*.flatpak
+*.deb
+po/*.pot
+
+# Source material kept outside the repository
+*.pdf

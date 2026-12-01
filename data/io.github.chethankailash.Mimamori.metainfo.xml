@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.chethankailash.Mimamori</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Mimamori</name>
+  <summary>Find out which app is slowing your computer</summary>
+  <description>
+    <p>
+      Mimamori is a task manager for the Linux desktop. It shows you apps, not a wall of
+      process IDs, explains in plain language why your computer is slow, and closes frozen or
+      runaway apps safely.
+    </p>
+    <ul>
+      <li>See every running app with its CPU, memory and disk use</li>
+      <li>Get a plain-language answer to “Why is my computer slow?”</li>
+      <li>End a frozen app and all of its processes in two clicks</li>
+      <li>Designed to use as few resources as possible</li>
+      <li>No network access and no telemetry</li>
+    </ul>
+  </description>
+  <developer id="io.github.chethankailash">
+    <name>Mimamori contributors</name>
+  </developer>
+  <launchable type="desktop-id">io.github.chethankailash.Mimamori.desktop</launchable>
+  <url type="homepage">https://github.com/chethankailash/Mimamori</url>
+  <url type="bugtracker">https://github.com/chethankailash/Mimamori/issues</url>
+  <url type="vcs-browser">https://github.com/chethankailash/Mimamori</url>
+  <provides>
+    <binary>mimamori</binary>
+  </provides>
+  <categories>
+    <category>System</category>
+    <category>Monitor</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <branding>
+    <color type="primary" scheme_preference="light">#a6d1ff</color>
+    <color type="primary" scheme_preference="dark">#1c4a7a</color>
+  </branding>
+  <!-- TODO before first Flathub submission: add <screenshots> (SRS PKG-003). -->
+  <releases>
+    <release version="0.1.0" date="2026-11-30" type="development">
+      <description>
+        <p>Project foundation: workspace, packaging, and continuous integration.</p>
+      </description>
+    </release>
+  </releases>
+</component>

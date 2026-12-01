@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Mimamori</vendor>
+  <vendor_url>https://github.com/chethankailash/Mimamori</vendor_url>
+  <icon_name>io.github.chethankailash.Mimamori</icon_name>
+  <action id="io.github.chethankailash.Mimamori.manage-processes">
+    <description>Manage processes owned by other users</description>
+    <message>Authentication is required to end, suspend or resume a process that belongs to another user</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/mimamori/mimamori-helper</annotate>
+  </action>
+</policyconfig>

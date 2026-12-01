@@ -1,0 +1,53 @@
+{
+  "id": "io.github.chethankailash.Mimamori",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "50",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "mimamori",
+  "finish-args": [
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--talk-name=org.freedesktop.Flatpak"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/mimamori/cargo",
+      "MIMAMORI_LOCALEDIR": "/app/share/locale"
+    }
+  },
+  "modules": [
+    {
+      "name": "mimamori",
+      "buildsystem": "simple",
+      "build-options": {
+        "build-args": [
+          "--share=network"
+        ]
+      },
+      "build-commands": [
+        "cargo build --release --locked --workspace",
+        "install -Dm755 target/release/mimamori /app/bin/mimamori",
+        "install -Dm755 target/release/mimamori-collector /app/libexec/mimamori/mimamori-collector",
+        "install -Dm755 target/release/mimamori-helper /app/libexec/mimamori/mimamori-helper",
+        "install -Dm644 data/io.github.chethankailash.Mimamori.desktop /app/share/applications/io.github.chethankailash.Mimamori.desktop",
+        "install -Dm644 data/io.github.chethankailash.Mimamori.metainfo.xml /app/share/metainfo/io.github.chethankailash.Mimamori.metainfo.xml",
+        "install -Dm644 data/io.github.chethankailash.Mimamori.gschema.xml /app/share/glib-2.0/schemas/io.github.chethankailash.Mimamori.gschema.xml",
+        "glib-compile-schemas /app/share/glib-2.0/schemas",
+        "install -Dm644 data/icons/hicolor/scalable/apps/io.github.chethankailash.Mimamori.svg /app/share/icons/hicolor/scalable/apps/io.github.chethankailash.Mimamori.svg",
+        "install -Dm644 data/icons/hicolor/symbolic/apps/io.github.chethankailash.Mimamori-symbolic.svg /app/share/icons/hicolor/symbolic/apps/io.github.chethankailash.Mimamori-symbolic.svg"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "../.."
+        }
+      ]
+    }
+  ]
+}

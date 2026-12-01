@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Mimamori
+GenericName=Task Manager
+Comment=See which app is slowing your computer and close it safely
+Exec=mimamori
+Icon=io.github.chethankailash.Mimamori
+Terminal=false
+Categories=GTK;GNOME;System;Monitor;
+# Translators: search terms, separated by semicolons. Do not translate or localize the semicolons.
+Keywords=task;manager;process;monitor;system;cpu;memory;kill;end task;slow;frozen;
+StartupNotify=true
+DBusActivatable=false

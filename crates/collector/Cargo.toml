@@ -1,0 +1,20 @@
+[package]
+name = "mimamori-collector"
+description = "System and process metric collector for Mimamori"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "mimamori-collector"
+path = "src/main.rs"
+
+[dependencies]
+mimamori-core.workspace = true
+
+[lints]
+workspace = true

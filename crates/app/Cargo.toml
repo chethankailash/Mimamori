@@ -1,0 +1,44 @@
+[package]
+name = "mimamori"
+description = "See which app is slowing your computer and close it safely"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+mimamori-core.workspace = true
+# Feature floors match the minimum supported platform: Ubuntu 24.04 (GTK 4.14, libadwaita 1.5).
+gtk = { package = "gtk4", version = "0.10", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.8", features = ["v1_5"] }
+gettext-rs = { version = "0.7", features = ["gettext-system"] }
+
+[lints]
+workspace = true
+
+# `cargo deb -p mimamori` (run `cargo build --release --workspace` first).
+[package.metadata.deb]
+name = "mimamori"
+maintainer = "Mimamori contributors"
+copyright = "Mimamori contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Mimamori is a native task manager for the Linux desktop. It groups processes by app, \
+explains in plain language why your computer is slow, and closes misbehaving apps safely."""
+section = "utils"
+priority = "optional"
+depends = "$auto, pkexec | policykit-1"
+assets = [
+    ["target/release/mimamori", "usr/bin/", "755"],
+    ["target/release/mimamori-collector", "usr/libexec/mimamori/", "755"],
+    ["target/release/mimamori-helper", "usr/libexec/mimamori/", "755"],
+    ["../../data/io.github.chethankailash.Mimamori.desktop", "usr/share/applications/", "644"],
+    ["../../data/io.github.chethankailash.Mimamori.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../data/io.github.chethankailash.Mimamori.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
+    ["../../data/io.github.chethankailash.Mimamori.policy", "usr/share/polkit-1/actions/", "644"],
+    ["../../data/icons/hicolor/scalable/apps/io.github.chethankailash.Mimamori.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../data/icons/hicolor/symbolic/apps/io.github.chethankailash.Mimamori-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
+]

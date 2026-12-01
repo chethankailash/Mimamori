@@ -1,0 +1,6 @@
+# Files containing translatable strings (SRS NFR-043).
+data/io.github.chethankailash.Mimamori.desktop
+data/io.github.chethankailash.Mimamori.metainfo.xml
+data/io.github.chethankailash.Mimamori.gschema.xml
+data/io.github.chethankailash.Mimamori.policy
+crates/app/src/window.rs
