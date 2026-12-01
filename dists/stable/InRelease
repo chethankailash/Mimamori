@@ -1,0 +1,39 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Tue, 01 Dec 2026 05:49:26 +0000
+Description: Mimamori task manager for Linux
+Label: Mimamori
+Origin: Mimamori
+Suite: stable
+MD5Sum:
+ 7d005e104909f49252b20a6672aa23f4             1047 main/binary-amd64/Packages
+ e12160d177bcaf455005bb3757149f94              673 main/binary-amd64/Packages.gz
+SHA1:
+ f84b7b7062f609f9272aa06fdcaa500feec6e487             1047 main/binary-amd64/Packages
+ e2f0666f3d05cb07bf95b247676d679717ed7f3e              673 main/binary-amd64/Packages.gz
+SHA256:
+ eba47c598a55a6b92f8c1efcddddc03bcc1f7205ce9ee7e8c326ac3b7592bf86             1047 main/binary-amd64/Packages
+ 56313bbc134f2c9a490653480822d8437524f5cb0c0e51ce5550d780eb3f6a53              673 main/binary-amd64/Packages.gz
+SHA512:
+ 824f2b0312d3dba3b0dfa0361d6a9b2edf575b68224c6b78d7593b359f84e32e826dfb56ff5e4b626002ea386d9b6f7dc993a39b4e5f4637e68666b74cf71e35             1047 main/binary-amd64/Packages
+ 9ce501d18a209af706e9617d2e60ad2aa96dab6c5f9ce42f767043b3b2479312762bdf15b881ed4166c182cd0f7950c01f4a388ece5de04c494b7fe362626caa              673 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEECeVRcvx8hye6ocwZeDId1zCVl8MFAmsOX+YACgkQeDId1zCV
+l8PObBAAnt85x18nIRcn65AFe0AKyACEaHN7kPlCmCu9eQwJMQ73DdoA0JbldGVR
+YOQ+ZakEj4exuhFIkAssseQyWz2zswvVDoED3CrXR3wUgHdfVJX2pbhvQqPM7V4P
+ynZ5fkIHtFKcO1oXsXqvEk2l0TGtLCUjDYpJcn6mabBcCaBptVp0aW4kypl1SvG2
+Ur6THxPROpcfLdms7/7C8W3qkc/nQvrkTO0B4fHqfmeiFfHlnoyQhPOQQ2ltvyT+
+xHiBW+gsniu/u+G0Fx+oPhuLdgFr7OzZEtlIkq40jp04Pbjsb8szo3QgTRuk90dD
+/M0xTXLnZxlS8lZKizwuU7tBEuC5/9K2ZFODxQCq7cWjp7RV7RKwMsaUvS9FNmef
+vXpKEwK9FO1HyhMMlG9EWSIGE+VvZtCGeT1U8p0ii22aUpbZEKSoh2lsjmjgyEn9
+HQ1uLzEiAsMBwFUt3zF8+g12hXN9f+y3NknD/sWTZA7nwJuyqvOtzLmK51B8xYtQ
+KTqek8+73cCg2cROiPA2fJhp6/4AxmHwpd3u1fZO8gb3jnqHI3DeknHfB1OUxhcm
+VyAglcP0KSRiTKGNukK5NRCooT8LIwgcq1Oc4gRyjb/y4iw5wOEIl2/ITvGHMMQD
+7nyHXwyGort5yInIEbJc0ZTCAU5CGIV5gPSYZHSMoQE+ZugelAQ=
+=BJza
+-----END PGP SIGNATURE-----

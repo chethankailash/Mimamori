@@ -1,0 +1,20 @@
+Package: mimamori
+Architecture: amd64
+Version: 0.1.0-1
+Priority: optional
+Section: utils
+Maintainer: Mimamori contributors
+Installed-Size: 2079
+Depends: libadwaita-1-0 (>= 1.5~beta), libc6 (>= 2.34), libc6 (>= 2.39), libcairo2 (>= 1.2.4), libglib2.0-0t64 (>= 2.54.0), libgtk-4-1 (>= 4.12.0), libpango-1.0-0 (>= 1.14.0), libpangocairo-1.0-0 (>= 1.14.0), pkexec | policykit-1
+Filename: pool/main/m/mimamori/mimamori_0.1.0-1_amd64.deb
+Size: 552520
+MD5sum: cc244c136776fc23d8316ea8bce6b6f5
+SHA1: 3761d971c6a6fc4849ca3031dfdaca184d12f588
+SHA256: 9a76b83a94f124fb454ef42008a3dcfa51ada40e7d9e3433513476533291480d
+SHA512: 2521a5b1b8a03af4bd646c32c8a435da27af032b805f14597d21377ce18a12d3e8e6b723e7488874555dfb3e69e4062801fa8229d77239c44c52faf4360d5261
+Homepage: https://github.com/chethankailash/Mimamori
+Description: See which app is slowing your computer and close it safely
+ Mimamori is a native task manager for the Linux desktop. It groups processes by
+ app, explains in plain language why your computer is slow, and closes
+ misbehaving apps safely.
+
