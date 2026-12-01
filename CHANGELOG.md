@@ -46,6 +46,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   meets WCAG AA text contrast.
 
 ### Performance
+- **Startup** (time to first data on screen): ~735 ms → ~440 ms.
+  - The Details list connects to its data only when first shown; binding about 200 rows into a hidden list
+    cost 206 ms.
+  - The dashboard is built on first show; chart history is kept from launch so the charts are full when
+    it appears.
+  - The collector is spawned in parallel with GTK's initialization.
+- **Steady state** (Apps view, 1-second refresh): UI ~1.0% → ~0.45% and collector ~0.8% → ~0.53% of one
+  core.
+  - Lists re-sort only when their sort key changed.
+  - Row updates are allocation-light.
+  - The collector re-reads open `/proc` files with `pread` instead of reopening them; this stays safe
+    under PID reuse.
+- `MIMAMORI_PROFILE=1` prints startup milestones, per-refresh costs and frame counts.
+- `bench/compare.sh` compares Mimamori with Resources (or another monitor) over repeated fresh launches
+  and writes a report to `bench/results/`.
 - The collector skips kernel threads using a PID cache. Processes that used no CPU since the last tick
   re-read memory and I/O on a staggered 5-tick cycle. Measured collector cost at 1-second refresh with
   335 processes: 0.8% of one core (was 1.2%), 1.3 MiB PSS.
