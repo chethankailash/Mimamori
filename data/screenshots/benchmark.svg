@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <rect x="0" y="0" width="1200" height="675" fill="#fcfcfb"/>
+  <g font-family="Ubuntu, DejaVu Sans, sans-serif">
+    <text x="60" y="78" font-size="38" font-weight="bold" fill="#0b0b0b">Mimamori vs Resources, same laptop</text>
+    <text x="60" y="116" font-size="21" fill="#52514e">Lower is better. Median of 3 fresh launches, whole process tree measured.</text>
+
+    <!-- Panel 1: steady CPU. Scale: 9.73% = 760 px -->
+    <text x="60" y="182" font-size="22" font-weight="bold" fill="#0b0b0b">CPU while running</text>
+    <text x="300" y="182" font-size="18" fill="#52514e">% of one core, default view, 1 s refresh</text>
+    <text x="60" y="222" font-size="20" fill="#0b0b0b">Mimamori</text>
+    <rect x="240" y="203" width="76" height="26" rx="4" fill="#2a78d6"/>
+    <text x="328" y="223" font-size="20" font-weight="bold" fill="#0b0b0b">0.97%</text>
+    <text x="60" y="260" font-size="20" fill="#52514e">Resources</text>
+    <rect x="240" y="241" width="760" height="26" rx="4" fill="#b4b2ab"/>
+    <text x="1012" y="261" font-size="20" fill="#52514e">9.73%</text>
+
+    <!-- Panel 2: memory. Scale: 87.7 MiB = 760 px -->
+    <text x="60" y="340" font-size="22" font-weight="bold" fill="#0b0b0b">Memory</text>
+    <text x="300" y="340" font-size="18" fill="#52514e">PSS, MiB</text>
+    <text x="60" y="380" font-size="20" fill="#0b0b0b">Mimamori</text>
+    <rect x="240" y="361" width="458" height="26" rx="4" fill="#2a78d6"/>
+    <text x="710" y="381" font-size="20" font-weight="bold" fill="#0b0b0b">52.8 MiB</text>
+    <text x="60" y="418" font-size="20" fill="#52514e">Resources</text>
+    <rect x="240" y="399" width="760" height="26" rx="4" fill="#b4b2ab"/>
+    <text x="1012" y="419" font-size="20" fill="#52514e">87.7 MiB</text>
+
+    <!-- Panel 3: startup CPU. Scale: 1.81 s = 760 px -->
+    <text x="60" y="498" font-size="22" font-weight="bold" fill="#0b0b0b">CPU spent starting up</text>
+    <text x="300" y="498" font-size="18" fill="#52514e">CPU seconds in the first 10 s</text>
+    <text x="60" y="538" font-size="20" fill="#0b0b0b">Mimamori</text>
+    <rect x="240" y="519" width="265" height="26" rx="4" fill="#2a78d6"/>
+    <text x="517" y="539" font-size="20" font-weight="bold" fill="#0b0b0b">0.63 s</text>
+    <text x="60" y="576" font-size="20" fill="#52514e">Resources</text>
+    <rect x="240" y="557" width="760" height="26" rx="4" fill="#b4b2ab"/>
+    <text x="1012" y="577" font-size="20" fill="#52514e">1.81 s</text>
+
+    <line x1="60" y1="620" x2="1140" y2="620" stroke="#e3e2de" stroke-width="1"/>
+    <text x="60" y="650" font-size="16" fill="#52514e">Intel i7-1165G7 · Ubuntu 26.04 · Mimamori 0.1.0 · Resources 1.10.2 · github.com/chethankailash/Mimamori</text>
+  </g>
+</svg>

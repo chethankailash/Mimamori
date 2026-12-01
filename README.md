@@ -42,6 +42,8 @@ switch views, and `Ctrl+?` lists every shortcut.
 Measured against Resources 1.10.2 on the same laptop (i7-1165G7, Ubuntu 26.04): median of three fresh launches
 with `bench/compare.sh`. The full report is in [bench/results](bench/results/2026-11-30-vs-resources.md).
 
+![Benchmark: Mimamori vs Resources. CPU while running 0.97% vs 9.73% of one core, memory 52.8 vs 87.7 MiB, CPU spent starting up 0.63 s vs 1.81 s](data/screenshots/benchmark.png)
+
 | | Mimamori | Resources |
 |---|---|---|
 | Steady CPU (% of one core) | 0.97% | 9.73% |
